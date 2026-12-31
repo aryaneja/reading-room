@@ -63,6 +63,22 @@ function target(label,x,y,w,h,action='tap'){
   targets.append(button)
 }
 const host={
+  autoDownload:true,
+  openBrowser(link){
+    const url=new URL(link)
+    if(!['https:','http:'].includes(url.protocol))return false
+    // The preview has fictional publishers and must stay offline.
+    if(/\.(example|invalid)$/.test(url.hostname)){
+      const doc=document.implementation.createHTMLDocument('Reading Room · Sample')
+      const heading=doc.createElement('h1')
+      heading.textContent=url.hostname==='rail.example'?'Night train timetable':'The return of the night train'
+      doc.body.append(heading,'Sample page for '+link)
+      const file=URL.createObjectURL(new Blob([doc.documentElement.outerHTML],{type:'text/html'}))
+      window.open(file,'_blank','noopener,noreferrer')
+      setTimeout(()=>URL.revokeObjectURL(file),60000)
+    }else window.open(url.href,'_blank','noopener,noreferrer')
+    return true
+  },
   hit(x,y,w,h,holdable){
     if(!choices.hidden)return
     const label=labels.filter(t=>t.x>=x && t.x<x+w && t.y>=y && t.y<y+h).map(t=>t.text).join(' ')
@@ -156,7 +172,7 @@ const host={
     style.textContent=css.replace(/\bbody\s*\{/g,'.article {')
       .replaceAll('font-family:serif;', 'font-family:rrserif,serif;')
       .replaceAll('font-family:sans-serif;', 'font-family:rrsans,sans-serif;')+
-      '.article{column-fill:auto;column-gap:0;overflow-wrap:anywhere}.source,.byline,figcaption{font-family:rrserif,serif}'
+      '.article{column-fill:auto;column-gap:0;overflow-wrap:anywhere}.source,.byline,figcaption,small{font-family:rrsans,sans-serif}'
     column=document.createElement('div')
     column.className='article'
     Object.assign(column.style,{width:w+'px',height:h+'px',fontSize:fontSize+'px',columnWidth:w+'px'})

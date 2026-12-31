@@ -72,8 +72,8 @@ function View.painter(bb,scale,wraps,path)
     local dpi = Screen:scaleBySize(100)/100
     local function text(value,font,size,x,y,width,align,color,wrap)
         value = clean(value)
-        if font=="tfont" then font="NotoSerif-Bold.ttf"
-        elseif font=="cfont" then font="NotoSerif-Regular.ttf" end
+        if font=="tfont" then font="NotoSans-Bold.ttf"
+        elseif font=="cfont" then font="NotoSans-Regular.ttf" end
         local face = Font:getFace(font,math.max(1,round(size*scale/dpi)))
         local function measure(str)
             local label=Text:new{text=str,face=face,padding=0}
@@ -133,7 +133,7 @@ function View:header(bb)
         local active=self.section==id
         local left=center-size/2
         icon(nil,left+18,39,36,false,self.owner.path.."/"..id..".png")
-        text(title,active and "NotoSerif-Bold.ttf" or "NotoSerif-Regular.ttf",
+        text(title,active and "NotoSans-Bold.ttf" or "NotoSans-Regular.ttf",
             27,left+50,38,size-28,nil,active and black or gray)
         if active then rect(left-6,73,size+12,6,black) end
         self:hit(center-150,0,300,78,function()
@@ -143,7 +143,10 @@ function View:header(bb)
     tab("newsblur","NewsBlur",w/2-150,186)
     tab("instapaper","Instapaper",w/2+150,208)
     icon(nil,w-54,39,39,false,self.owner.path.."/reload.svg")
-    self:hit(w-112,0,112,78,function() self:refresh() end)
+    self:hit(w-112,0,112,78,function()
+        self:refresh()
+        self.owner:scheduleDownloads(true)
+    end)
     return text,rect,icon
 end
 
@@ -180,7 +183,7 @@ function View:headline(text,rect,row,index,source,title,story,unread)
     text(source,"cfont",20,x+(unread and 19 or 0),y,area-131,nil,gray)
     if stamp~="" then text(stamp,"cfont",19,self.w-24,y,110,"right",gray) end
     local read=unread==false
-    text(title,read and "NotoSerif-Regular.ttf" or "NotoSerif-Bold.ttf",
+    text(title,read and "NotoSans-Regular.ttf" or "NotoSans-Bold.ttf",
         24,x,top+height*.62,area,nil,read and gray or black,true)
     if row<self.pageSize then rect(x,top+height-1,area,1,light) end
     self:hit(col,top,self.w-col,height,function(held) self:article(index,held) end,true)

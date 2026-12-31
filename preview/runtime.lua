@@ -23,6 +23,8 @@ mod["ui/geometry"]=Widget
 mod["ffi/blitbuffer"]={COLOR_BLACK=0,COLOR_WHITE=255,COLOR_GRAY_4=68,COLOR_GRAY_E=238,COLOR_GRAY_B=187}
 local screen={getSize=function()return {w=width,h=height}end,scaleBySize=function(_,n)return n*2 end}
 mod.device={screen=screen,getPowerDevice=function()return {getCapacity=function()return 86 end}end}
+function mod.device:canOpenLink()return host.openBrowser~=nil end
+function mod.device:openLink(link)return host:openBrowser(link)end
 mod["ui/font"]={getFace=function(_,name,size)return {name=name,size=size*2}end}
 local Text=Widget:extend{free=noop}
 function Text:getSize()
@@ -131,12 +133,25 @@ G_reader_settings={
     end,
 }
 os.getenv=noop
-local downloads={}
+local downloads,bodies={},{}
 mod.readingroom_store={
     location=function(service,id)return service..id end,
     read=function(key)return downloads[key] end,
     write=function(key,value)downloads[key]=value;return true end,
-    remove=function(key)downloads[key]=nil end,
+    remove=function(key)downloads[key]=nil;bodies[key]=nil end,
+    body=function(key,item)return bodies[key] and bodies[key][item.id] end,
+    exists=function(key,item)return bodies[key] and bodies[key][item.id]~=nil end,
+    save=function(key,id,text)
+        bodies[key]=bodies[key] or {}
+        bodies[key][id]=text
+        return true
+    end,
+    discard=function(key,id)if bodies[key] then bodies[key][id]=nil end end,
+    prune=function(key,items)
+        local keep={}
+        for _,item in ipairs(items) do keep[item.id]=bodies[key][item.id] end
+        bodies[key]=keep
+    end,
 }
 client.getCredentials=function()return "sample" end
 client.instapaper.oauth_token="sample"
@@ -151,6 +166,7 @@ local ui={onClose=onlyKindle,
 UI:show(ui)
 local room=require("main"):new{ui=ui,path="."}
 room:start((start=="instapaper" or start=="saved") and "instapaper" or "newsblur")
+if host.autoDownload then require("readingroom_offline").auto(room) end
 if start=="saved" then stack[#stack]:article(1) end
 return function(_,action,x,y,direction)
     local w=stack[#stack]

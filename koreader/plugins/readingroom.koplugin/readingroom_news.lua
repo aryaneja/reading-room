@@ -463,7 +463,7 @@ function Browser:draw(bb)
     end
     rect(col,80,2,h-80,black)
     rect(0,start-2,w,2,black)
-    text("Publishers","NotoSerif-Bold.ttf",23,16,112,col-182)
+    text("Publishers","NotoSans-Bold.ttf",23,16,112,col-182)
     local function filters(right,unread,select)
         local function option(label,value,left,width)
             local active=unread==value
@@ -498,7 +498,7 @@ function Browser:draw(bb)
     local status=self.loading or self.pending or (s.failed and "Retry")
     local title=s.id and s.feeds[s.id].title or ""
     if s.id==aggregate then title=s.filter=="all" and "All stories" or "All unread" end
-    text(status or title,status and "cfont" or "NotoSerif-Bold.ttf",23,x,112,area-158,nil,status and gray or black)
+    text(status or title,status and "cfont" or "NotoSans-Bold.ttf",23,x,112,area-158,nil,status and gray or black)
     if s.failed and not self.pending then self:hit(col,80,190,66,function() self:fetchBatch(s.apiPage>0 and s.rightPage or nil) end) end
 
     local leftH=self.body/self.sourceSize
@@ -530,7 +530,7 @@ function Browser:draw(bb)
     if #s.stories==0 then
         local message=self.pending and "" or not s.id and "No subscriptions" or s.failed and "Unable to load stories"
             or s.filter=="unread" and "You’re caught up" or "No stories here"
-        text(message,"NotoSerif-Regular.ttf",34,x+area/2,h/2,area,"center")
+        text(message,"NotoSans-Regular.ttf",34,x+area/2,h/2,area,"center")
     end
     for row=1,self.pageSize do
         local idx=(s.rightPage-1)*self.pageSize+row

@@ -1,6 +1,28 @@
 local Device=require("device")
 local DeviceDefaults={}
 
+function DeviceDefaults.openBrowser(reader,link)
+    if not link:match("^https?://") or link:find("%c") then return false end
+    if Device.canOpenLink and Device:canOpenLink() then
+        return Device:openLink(link)~=false
+    end
+    local file=os.getenv("READING_ROOM_BROWSER")
+    if not file or not file:match("^/tmp/readingroom%.%w+$") then return false end
+    local out=io.open(file,"w")
+    if not out then return false end
+    local ok=out:write(link,"\n")
+    if not out:close() or not ok then return false end
+    local owner=reader.browser.owner
+    while reader do
+        reader:close()
+        reader=reader.browser.parent
+    end
+    if owner.active then owner.active:close() end
+    owner.ui:onClose()
+    require("ui/uimanager"):quit()
+    return true
+end
+
 -- Use files exposed by the Kindle itself. Do not alter Amazon's sleep handler.
 function DeviceDefaults.configure()
     if not Device.isKindle or not Device:isKindle() then return end

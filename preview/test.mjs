@@ -469,8 +469,9 @@ console.log('Passed offline fallback, reconnect, automatic images and retry')
 
 // Actions cross the Lua / browser boundary. These tests never contact a service.
 {
-  let menu,html,link,notes=[]
+  let menu,html,link,browserUrl,notes=[]
   const app=boot({
+    autoDownload:true,openBrowser:url=>{browserUrl=url;return true},
     measure:()=>30,text(){},rect(){},icon(){},page(){},linkAt:()=>link,
     notice:t=>notes.push(t),dialog:(_,labels)=>menu=labels.split('\n'),
     layout:body=>{ html=body; return 1 }
@@ -483,10 +484,15 @@ console.log('Passed offline fallback, reconnect, automatic images and retry')
   }
   app('paint')
   app('article')
+  link='https://example.invalid/1:1'
+  assert(html.includes('href="'+link+'"') && html.includes('↗'),html.slice(0,350))
+  tap(540,350)
+  choose('Open in browser')
+  assert.equal(browserUrl,link)
   link='https://rail.example/timetable'
   assert(html.includes('href="'+link+'"'))
   tap(540,350)
-  assert.deepEqual(menu,['Read here','Save to Instapaper','Cancel'])
+  assert.deepEqual(menu,['Read here','Save to Instapaper','Open in browser','Cancel'])
   choose('Read here')
   assert(html.includes('reaches the coast'))
   tap(70,1280)
@@ -497,14 +503,19 @@ console.log('Passed offline fallback, reconnect, automatic images and retry')
   link=null
   tap(70,1280)
   const offline=()=>{tap(45,40);choose('Offline reading')}
+  offline()
+  assert(menu.includes('Automatic downloads · On'))
+  assert(Number(menu.join(' ').match(/NewsBlur · (\d+) saved/)[1])>20)
+  app('back')
   for(const name of ['NewsBlur','Instapaper']){
     offline()
     choose('Download '+name)
     assert(notes.at(-1).includes('saved for offline reading'))
     offline()
     choose(name+' ·')
-    choose('The return')
-    assert(html.includes('departure board'))
+    const first=menu[0]
+    choose(first)
+    assert(html.includes(first))
     tap(70,1280)
     choose('Back')
     app('back')
@@ -561,3 +572,81 @@ local ok,item=require('readingroom_links').extract('<nav>menu</nav><main><script
 assert(ok and item.story_content=='<p>Read</p>')
 `, 'device-defaults')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>1})
 console.log('Passed read/unread ordering, automatic Wi-Fi, stock artwork selection, URL filtering and text extraction')
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local ui=m["ui/uimanager"]
+local owner=ui:getTopmostVisibleWidget().owner
+local plugin=owner.ui.instapaper
+local offline=require("readingroom_offline")
+local store=m.readingroom_store
+local file=store.location("instapaper","sample")
+local parsed,pages,total=0,0,105
+function plugin:apiListBookmarks(folder,limit,offset)
+    assert(folder=="unread" and limit==50)
+    pages=pages+1
+    local items={}
+    for i=offset+1,math.min(total,offset+limit) do
+        if i~=28 then items[#items+1]={bookmark_id=i,title="Saved "..i,url="https://example.invalid/"..i} end
+    end
+    return true,items,math.min(limit,total-offset),total
+end
+function plugin:apiGetArticleHtml(b)
+    parsed=parsed+1
+    return "<body>Text "..b.bookmark_id.."</body>"
+end
+local timers={}
+function ui:scheduleIn(delay,fn)
+    assert(not timers[delay])
+    timers[delay]=fn
+end
+local function tick(delay)
+    local fn=timers[delay]
+    timers[delay]=nil
+    fn()
+end
+owner:scheduleDownloads()
+owner:onResume()
+owner:onNetworkConnected()
+assert(pages==0)
+tick(2)
+local saved=store.read(file).stories
+assert(#saved==104 and parsed==104 and pages==3)
+assert(store.body(file,saved[104])=="Text 105")
+offline.auto(owner)
+assert(pages==3)
+store.read(file).updated=os.time()-1801
+tick(1800)
+tick(2)
+assert(pages==6 and parsed==104)
+G_reader_settings.readingroom_auto_download=false
+offline.auto(owner,true)
+assert(pages==6)
+G_reader_settings.readingroom_auto_download=true
+m["ui/network/manager"].isConnected=function()return false end
+offline.auto(owner,true)
+assert(pages==6)
+m["ui/network/manager"].isConnected=function()return true end
+total=2
+offline.auto(owner,true)
+assert(#store.read(file).stories==2 and not store.body(file,saved[104]))
+local original=plugin.apiListBookmarks
+function plugin:apiListBookmarks()return false end
+offline.auto(owner,true)
+assert(#store.read(file).stories==2)
+plugin.apiListBookmarks=original
+ui.scheduleIn=nil
+local url
+owner.ui.inksurf={}
+m.inksurf_netsurf={available=function()return true end,run=function(_,link)url=link end}
+dispatch(nil,"article")
+local reader=ui:getTopmostVisibleWidget()
+function reader.box:getLinkByPosition() return {uri=reader.link} end
+dispatch(nil,"tap",540,350)
+assert(ui:getTopmostVisibleWidget().buttons[1][1].text=="Open in InkSurf")
+dispatch(nil,"choose",1)
+assert(url and url==reader.link and ui:getTopmostVisibleWidget()==reader)
+`, 'auto-downloads')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>1})
+console.log('Passed automatic downloads, page offsets, cache reuse, pruning, opt-out and InkSurf return')

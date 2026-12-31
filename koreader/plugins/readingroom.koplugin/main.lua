@@ -6,6 +6,35 @@ local logger = require("logger")
 local Room = WidgetContainer:extend{ name="readingroom" }
 local launch=os.getenv("KOREADER_READING_ROOM")
 
+-- Defer background work until the first screen has painted. The service
+-- checks the last successful sync so tab changes don't re-download lists.
+function Room:scheduleDownloads(force)
+    if not UI.scheduleIn then return end
+    if force then self.forceSync=true end
+    if self.scheduledSync then return end
+    self.scheduledSync=true
+    UI:scheduleIn(2,function()
+        self.scheduledSync=nil
+        if not self.active or not UI:isWidgetShown(self.active) then return end
+        local refresh=self.forceSync
+        self.forceSync=nil
+        self:attempt(function()
+            local offline=require("readingroom_offline")
+            offline.auto(self,refresh)
+            if not self.syncTimer then
+                self.syncTimer=true
+                UI:scheduleIn(offline.interval,function()
+                    self.syncTimer=nil
+                    if self.active and UI:isWidgetShown(self.active) then self:scheduleDownloads() end
+                end)
+            end
+        end)
+    end)
+end
+
+function Room:onNetworkConnected() self:scheduleDownloads() end
+function Room:onResume() self:scheduleDownloads() end
+
 local function notice(message)
     UI:show(Info:new{text=message,timeout=4})
 end
@@ -36,6 +65,10 @@ function Room:openSection(section,folder,previous)
         browser=require("readingroom_news").show(self,news)
     end
     if browser and previous then previous:close() end
+    if browser then
+        self.active=browser
+        self:scheduleDownloads()
+    end
     return browser
 end
 
@@ -65,13 +98,13 @@ function Room:choices(title,items)
     local dialog
     local buttons={}
     for _,item in ipairs(items) do
-        table.insert(buttons,{{text=item[1]:gsub("%s+"," "),font_face="NotoSerif-Regular.ttf",font_bold=false,callback=function()
+        table.insert(buttons,{{text=item[1]:gsub("%s+"," "),font_face="NotoSans-Regular.ttf",font_bold=false,callback=function()
             UI:close(dialog)
             if item[2] then self:attempt(item[2]) end
         end}})
     end
     dialog=require("ui/widget/buttondialog"):new{title=title,buttons=buttons,width_factor=.78,
-        title_face=require("ui/font"):getFace("NotoSerif-Bold.ttf",20)}
+        title_face=require("ui/font"):getFace("NotoSans-Bold.ttf",20)}
     UI:show(dialog)
 end
 

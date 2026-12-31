@@ -73,6 +73,21 @@ function Links.menu(reader,target,current)
         end)
     end
     local rows={}
+    if current~="save" then
+        -- InkSurf registers its NetSurf instance with KOReader at startup.
+        -- Reuse that instance so its configuration and return path are intact.
+        local ns=package.loaded.inksurf_netsurf
+        if owner.ui.inksurf and ns and ns.available and ns.run and ns:available() then
+            table.insert(rows,{"Open in InkSurf",function()
+                View.connected(function()
+                    if reader.closed then return end
+                    local ok=pcall(ns.run,ns,link)
+                    if not ok then notice("InkSurf couldn’t open this link.") end
+                    if reader.box and not reader.closed then UI:setDirty(reader,"ui") end
+                end)
+            end})
+        end
+    end
     if not current and (reader.depth or 0)<5 then
         table.insert(rows,{"Read here",function()
             request(function()return fetch(link)end,function(ok,story)
@@ -104,6 +119,13 @@ function Links.menu(reader,target,current)
         end)
     end})
     if current=="save" then return rows[1][2]() end
+    local device=require("device")
+    local label=device.isKindle and device:isKindle() and "Kindle browser (exits KOReader)" or "Open in browser"
+    table.insert(rows,{label,function()
+        if not require("readingroom_device").openBrowser(reader,link) then
+            notice("Use the updated Reading Room Library shortcut to open the Kindle browser.")
+        end
+    end})
     table.insert(rows,{"Cancel"})
     local label=link:match("^[^?#]+") or link
     if #label>96 then label=require("util").fixUtf8(label:sub(1,93),"").."…" end

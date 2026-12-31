@@ -29,16 +29,17 @@ local sequence=0
 local css=[[
 @page { margin: 0; }
 body { margin:0; padding:0; text-align:left; color:#111; }
-h1 { font-size:1.46em; line-height:1.13; margin:.24em 0 .4em; }
+h1 { font-family:sans-serif; font-size:1.46em; line-height:1.13; margin:.24em 0 .4em; }
 h2,h3,h4,h5,h6 { font-size:1.12em; line-height:1.24; margin:.9em 0 .3em; }
-.source { font:bold .77em serif; color:#222; }
-.byline { font: .72em serif; color:#444; padding-bottom:.85em; margin-bottom:1.1em; border-bottom:1px solid #888; }
+.source { font:bold .77em sans-serif; color:#222; }
+.byline { font: .72em sans-serif; color:#444; padding-bottom:.85em; margin-bottom:1.1em; border-bottom:1px solid #888; }
 p { margin:0 0 .72em; }
 a { color:#111; text-decoration:underline; }
+h1 a { text-decoration:none; }
 blockquote { margin:.8em 0 .9em .25em; padding-left:.85em; border-left:3px solid #777; font-style:italic; }
 figure { margin:.65em 0; }
 img { display:block; margin:.6em auto; max-width:100%; height:auto; }
-figcaption,small { font:.8em serif; color:#444; }
+figcaption,small { font:.8em sans-serif; color:#444; }
 pre,code { white-space:pre-wrap; font-size:.88em; }
 ul,ol { margin:.5em 0 .8em 1.3em; padding:0; }
 li { margin-bottom:.34em; }
@@ -83,14 +84,19 @@ function Reader:init()
             self.preferFull=G_reader_settings:readSetting(self.modeKey)==true
         end
     end
-    self.link=self.story.story_permalink or self.story.permalink
+    self.link=Images.remote(self.story.story_permalink) or Images.remote(self.story.permalink)
+        or Images.remote(self.story.link) or Images.remote(self.story.url)
     local t=tonumber(self.story.timestamp)
     if t and t>100000000000 then t=math.floor(t/1000) end
     local author=type(self.story.author)=="string" and self.story.author or ""
     local byline=escape(author)
     if t then byline=byline..(byline~="" and " &nbsp;·&nbsp; " or "")..os.date("%d %B %Y",t) end
+    local title=escape(self.story.story_title or self.story.title or "Untitled")
+    if self.link then
+        title='<a href="'..self.link:gsub("&","&amp;")..'">'..title..' ↗</a>'
+    end
     self.header='<div class="source">'..escape(self.publisher)..'</div><h1>'..
-        escape(self.story.story_title or self.story.title or "Untitled")..'</h1><div class="byline">'..
+        title..'</h1><div class="byline">'..
         (byline~="" and byline or (self.browser.section=="instapaper" and "Instapaper" or self.browser.section=="newsblur" and "NewsBlur" or ""))..'</div>'
 end
 
@@ -437,7 +443,7 @@ function Reader:onGesture(g)
             require("readingroom_links").menu(self,self.link,true)
         elseif g.ges=="tap" then
             local part=self.parts[self.mode]
-            if part.links and self.box.getLinkByPosition then
+            if (part.links or self.link) and self.box.getLinkByPosition then
                 local ok,hit=pcall(self.box.getLinkByPosition,self.box,{x=g.pos.x-self.margin,y=g.pos.y-self.top})
                 if ok and hit and hit.uri then return require("readingroom_links").menu(self,hit.uri) end
             end

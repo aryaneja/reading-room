@@ -335,7 +335,7 @@ function Browser:draw(bb)
             local y=self.start+row*rowH
             if active then rect(0,y,col,rowH,black) end
             if i==4 then
-                text(node.text,"NotoSerif-Bold.ttf",23,18,y+rowH/2,col-32)
+                text(node.text,"NotoSans-Bold.ttf",23,18,y+rowH/2,col-32)
                 rect(0,y+rowH-2,col,2,black)
             else
                 local count=active and s.total
@@ -353,7 +353,7 @@ function Browser:draw(bb)
     local x,area=col+22,w-col-46
     if #s.stories==0 then
         text(self.status or (s.updated and "No articles here" or "Refresh to retry"),
-            "NotoSerif-Regular.ttf",30,x+area/2,self.h/2,area,"center",gray)
+            "NotoSans-Regular.ttf",30,x+area/2,self.h/2,area,"center",gray)
     end
     for row=1,self.pageSize do
         local idx=(s.rightPage-1)*self.pageSize+row

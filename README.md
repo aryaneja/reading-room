@@ -40,22 +40,31 @@ koreader/plugins/readingroom.koplugin/icons/…
 | --- | --- |
 | NewsBlur | Filter publishers and headlines independently with **Unread** or **All**. Hold a headline to mark it read or unread, or save it to Instapaper. |
 | NewsBlur article | Tap the envelope to mark the story unread. A filled envelope means unread. Tap the document to switch between feed and full text. The choice is remembered per publication. Double arrows switch stories. |
-| Web links | Tap an underlined link and choose **Read here** or **Save to Instapaper**. Back returns to the original article. Hold a NewsBlur article to save the article itself. |
+| Web links | Tap the article title ↗ or an underlined link for [reading and browser options](#opening-links). Hold a NewsBlur article to save it. |
 | Instapaper article | Tap the star to favourite, the box to archive immediately, or the bin to delete after confirmation. Archive and Delete return you to the collection. |
 | Any article | Tap the left or right side or swipe to turn pages. Tap **Aa** for typeface, size, six bold levels and line spacing. The back arrow returns to headlines. |
 | Top-left menu | Resume a recent article, manage offline reading, return to KOReader or exit to Kindle. |
 
 Lists show the publication, headline and estimated reading time at 220 words per minute. The estimate uses the service’s word count or the available article text. A short feed excerpt can underestimate the full article. Instapaper articles without counts get estimates once opened. Archiving and deleting update the cached list in place.
 
-**Read here** extracts the main article from ordinary HTML. It has no JavaScript engine, login session or paywall access. If full text is unavailable, you can still read the feed. Images load automatically while connected.
+### Opening links
+
+Tap a **headline marked ↗** inside an article to open the destination supplied by the feed. For link blogs this can be another site. Underlined links in the article have the same options.
+
+- **Open in InkSurf** appears first when [InkSurf](https://github.com/pihokkerr/InkSurf) and its NetSurf engine are available. Close the browser to return to the article. JavaScript support is limited. To enable it, install the separate [InkSurf release](https://github.com/pihokkerr/InkSurf/releases) under `koreader/plugins/inksurf.koplugin/` and restart KOReader. Reading Room uses the plugin’s NetSurf interface, tested in simulation against InkSurf 1.1.0.
+- **Read here** extracts text from ordinary HTML. Tap Back to return. Images load automatically while connected.
+- **Save to Instapaper** sends the destination to your account.
+- **Kindle browser (exits KOReader)** closes your session and asks the Kindle to open the page. This requires the updated `documents/ReadingRoom.sh` Library shortcut and depends on firmware support. Reading Room never switches to it automatically.
 
 ## Offline reading
 
-1. Open **Menu → Offline reading**. Choose **Download NewsBlur unread** or **Download Instapaper unread**. Repeat for the other service if needed.
-2. Wait for the saved count. Each download takes up to 20 articles from the first unread batch, within a 5 MiB limit per service. NewsBlur uses your full-text preference and falls back to feed text. Instapaper downloads may count against your account’s parsing allowance.
-3. Open the same menu and choose the service with a saved count. These text copies survive a restart. Reading them leaves your online read status unchanged. Images and external links require a connection.
+Reading Room automatically saves unread text from both signed-in services when it opens online. It checks again on reconnect, on resume and every 30 minutes while open. Refresh requests a new scan immediately. Downloads run only while Reading Room is open. A large first sync can take time and use Instapaper’s parsing allowance.
 
-A successful download replaces the previous set for that account. Empty or failed downloads leave the last set available. Use **Clear downloads** to remove local copies before signing out. The existing RSS Reader offline library is available separately under **RSS Reader downloads**.
+Open **Menu → Offline reading** to check progress, select a saved list, retry a download or turn automatic downloads off. Reading these copies leaves your online read status unchanged. Images and external links require a connection.
+
+There is no fixed article count in Reading Room. It walks the unread pages returned by NewsBlur and Instapaper v2. Instapaper v1 exposes only one batch (up to 500). NewsBlur uses your full-text preference with feed text as a fallback. Text is stored separately for each article, with a 16 MiB index per account and 128 MiB of device space held in reserve.
+
+A completed scan mirrors the current unread list. Interrupted scans keep existing copies and save progress for the next attempt. To remove copies, turn off automatic downloads and choose **Clear downloads** before signing out. **RSS Reader downloads** opens the RSS Reader plugin’s own library.
 
 ## Wi-Fi and sleep
 
@@ -63,7 +72,7 @@ Reading Room asks KOReader to reconnect automatically when a request needs Wi-Fi
 
 ## Accounts and privacy
 
-The service plugins handle sign-in. Reading Room uses their existing sessions and syncs actions such as marking stories read, archiving articles and saving Instapaper progress. Opening an article can contact third-party image hosts. **Read here** contacts the linked website. Reading preferences are stored in KOReader settings. The reader keeps recent articles in memory and uses temporary files for images and fonts. Explicit downloads store unencrypted article text and URLs in account-specific `readingroom-*.json` files under KOReader’s settings folder. Keep that folder private.
+The service plugins handle sign-in. Reading Room uses their existing sessions and syncs actions such as marking stories read, archiving articles and saving Instapaper progress. Opening an article can contact third-party image hosts. **Read here** and browsers contact the linked website. Reading preferences are stored in KOReader settings. The reader keeps recent articles in memory and uses temporary files for images and fonts. Downloads store unencrypted text and URLs in account-specific `readingroom-*.json` files and `readingroom-*.json.articles/` folders under KOReader’s settings folder. Keep that folder private.
 
 When reporting a problem, share the plugin versions and steps to reproduce it. Remove account details, tokens, device serial numbers and personal stories from screenshots and logs.
 

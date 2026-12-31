@@ -1,128 +1,261 @@
--- Explicit, account-scoped downloads. Each service has one bounded snapshot.
--- Only article fields go to disk. A failed replacement keeps the old copy.
+-- Unread text is saved in small background batches. A completed scan replaces
+-- the index. Until then, keep earlier downloads alongside newly saved articles.
 local View=require("readingroom_ui")
 local UI=require("ui/uimanager")
 local Info=require("ui/widget/infomessage")
+local Network=require("ui/network/manager")
 local job=require("readingroom_job")
+local store=require("readingroom_store")
 local Offline={}
 local names={newsblur="NewsBlur",instapaper="Instapaper"}
-local maximum,limit=20,5*1024*1024
+local setting="readingroom_auto_download"
+Offline.interval=30*60
 local function notice(s) UI:show(Info:new{text=s,timeout=4}) end
 
 local function account(owner,service)
     if service=="instapaper" then
         local plugin=owner.ui.instapaper
-        if plugin and plugin:isLoggedIn() then return plugin,plugin.oauth_token end
+        if plugin and plugin.isLoggedIn and plugin:isLoggedIn() then return plugin,plugin.oauth_token end
     elseif owner.ui.rssreader then
         local accounts=owner.ui.rssreader.accounts
         for _,a in ipairs(accounts:getAccounts()) do
             if a.type=="newsblur" then
                 local client=accounts:getNewsBlurClient(a)
-                if client then return client,client:getCredentials() end
+                if client and client.getCredentials then return client,client:getCredentials() end
             end
         end
     end
 end
 
-local store=require("readingroom_store")
-local location,write=store.location,store.write
 local function load(owner,service)
     local _,id=account(owner,service)
-    if id then return store.read(location(service,id)) end
+    if not id then return end
+    local file=store.location(service,id)
+    return store.read(file),file
 end
 
 function Offline.remove(owner,bookmark)
-    local snapshot=load(owner,"instapaper")
+    local id=tostring(bookmark)
+    local current=owner.downloads and owner.downloads.instapaper
+    if current then current.removed[id]=true end
+    local snapshot,file=load(owner,"instapaper")
     if not snapshot then return end
     for index,item in ipairs(snapshot.stories) do
-        if item.id==tostring(bookmark) then
+        if item.id==id then
             table.remove(snapshot.stories,index)
-            local _,id=account(owner,"instapaper")
-            return write(location("instapaper",id),snapshot)
+            if store.write(file,snapshot) then store.discard(file,id) end
+            return
         end
     end
 end
 
-local function collect(client,service)
-    local news=service=="newsblur"
-    local stories,bytes,skipped={},0,0
-    local ok,batch
+local function list(client,news,cursor)
     if news then
-        ok,batch=client:fetchStories("__newsblur_all_unread__",{read_filter="unread",page=1})
-        batch=ok and batch.stories
-    else
-        local api=setmetatable({settings={saveSetting=function()end,flush=function()end}},{__index=client})
-        client=api
-        ok,batch=api:apiListBookmarks("unread",maximum,0)
+        local ok,data=client:fetchStories("__newsblur_all_unread__",{read_filter="unread",page=cursor})
+        if not ok or type(data)~="table" or type(data.stories)~="table" then return false end
+        local more=data.more_stories
+        return true,{items=data.stories,next=#data.stories>0 and more~=false and tonumber(more)~=0 and cursor+1}
     end
-    if not ok or type(batch)~="table" then return false end
-    for i,b in ipairs(batch) do
-        if i>maximum then break end
-        local body=b.story_content or b.content
-        local link=b.story_permalink or b.permalink or b.url
-        if news then
-            local feed=tostring(b.story_feed_id or b.feed_id or "")
-            if b.story_hash and (not body or body=="" or G_reader_settings:readSetting("readingroom_full_text_"..feed)) then
-                local success,data=client:authorizedRequest{method="GET",redirect=false,follow_redirects=false,
-                    url=client.BASE_URL.."/rss_feeds/original_text?story_hash="..require("socket.url").escape(b.story_hash)}
-                if success and type(data)=="table" and type(data.original_text)=="string" and data.original_text:find("%S") then
-                    body=data.original_text
-                end
-            end
-        else
-            local success,html=pcall(client.apiGetArticleHtml,client,b)
-            if success and type(html)=="string" then
-                body=html:match("<[Bb][Oo][Dd][Yy][^>]*>(.-)</[Bb][Oo][Dd][Yy]%s*>") or html
+    local v2=client:usesV2()
+    -- v1 exposes only its first page. v2 offsets include deleted IDs.
+    local ok,items,count,total=client:apiListBookmarks("unread",v2 and 50 or 500,cursor)
+    if not ok or type(items)~="table" then return false end
+    count=count or #items
+    local offset=cursor+count
+    local more=v2 and count>0 and ((total and offset<total) or (not total and count>=50))
+    return true,{items=items,next=more and offset}
+end
+
+local function article(client,news,b)
+    local body=b.story_content or b.content
+    local full=false
+    if news then
+        if b.story_hash and (b.wantFull or not body or body=="") then
+            local success,data=client:authorizedRequest{method="GET",redirect=false,follow_redirects=false,
+                url=client.BASE_URL.."/rss_feeds/original_text?story_hash="..require("socket.url").escape(b.story_hash)}
+            if success and type(data)=="table" and type(data.original_text)=="string" and data.original_text:find("%S") then
+                body,full=data.original_text,true
             end
         end
-        if type(body)=="string" and body:gsub("<[^>]*>",""):find("%S") and bytes+#body<limit*.85 then
-            bytes=bytes+#body
-            stories[#stories+1]={id=tostring(b.bookmark_id or b.story_hash),
-                story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
-                story_content=body,author=type(b.author)=="string" and b.author or nil,
-                timestamp=tonumber(b.timestamp or b.pubtime or b.time),source=b.feed_title or
-                    (link and link:match("^https?://([^/]+)")) or names[service]}
-        else skipped=skipped+1 end
+    else
+        local html=client:apiGetArticleHtml(b)
+        if type(html)=="string" then
+            body=html:match("<[Bb][Oo][Dd][Yy][^>]*>(.-)</[Bb][Oo][Dd][Yy]%s*>") or html
+        end
     end
-    if #stories==0 then return false,#batch==0 and "empty" or "failed" end
-    return true,{stories=stories,updated=os.time(),skipped=skipped}
+    if type(body)~="string" or not body:gsub("<[^>]*>",""):find("%S") then return end
+    local link=b.story_permalink or b.permalink or b.url
+    return {id=b.key,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
+        story_content=body,full=full,author=type(b.author)=="string" and b.author or nil,
+        timestamp=tonumber(b.timestamp or b.pubtime or b.time),source=b.feed_title or
+            (link and link:match("^https?://([^/]+)")) or (news and "NewsBlur" or "Instapaper")}
+end
+
+local function start(owner,service,auto,force)
+    local client,id=account(owner,service)
+    if not client or not id or id=="" then
+        if not auto then notice("Sign in to "..names[service].." first.") end
+        return
+    end
+    owner.downloads=owner.downloads or {}
+    local jobs=owner.downloads
+    if jobs[service] then
+        if not auto then notice(names[service].." is already syncing.") end
+        return
+    end
+    local file=store.location(service,id)
+    local old=store.read(file) or {stories={}}
+    local started=os.time()
+    if auto and not force and old.updated and started-old.updated<Offline.interval then return end
+    local news=service=="newsblur"
+    local api=news and client or setmetatable({settings={saveSetting=function()end,flush=function()end}},{__index=client})
+    local ticket={removed={},count=0,auto=auto}
+    jobs[service]=ticket
+    local existing,seen,ordered={},{},{}
+    for _,item in ipairs(old.stories) do existing[item.id]=item end
+    local function active()
+        if jobs[service]~=ticket then return false end
+        local current,key=account(owner,service)
+        if client==current and key==id and (not owner.active or UI:isWidgetShown(owner.active)) then return true end
+        jobs[service]=nil
+        return false
+    end
+    local function stop(reason)
+        jobs[service]=nil
+        owner.offlineErrors=owner.offlineErrors or {}
+        owner.offlineErrors[service]=reason
+        if not auto then notice(reason or ticket.count.." saved for offline reading.") end
+    end
+    local skipped=0
+    local function checkpoint(complete)
+        local stories={}
+        local function append(key)
+            if existing[key] and not ticket.removed[key] then stories[#stories+1]=existing[key] end
+        end
+        for _,key in ipairs(ordered) do append(key) end
+        ticket.count=#stories
+        if not complete then
+            for _,previous in ipairs(old.stories) do
+                if not seen[previous.id] then append(previous.id) end
+            end
+        end
+        if not store.write(file,{updated=complete and started or nil,stories=stories}) then
+            stop("Can’t save downloads. Check free space.")
+            return false
+        end
+        if complete then store.prune(file,stories) end
+        return true
+    end
+    local function run(work,done)
+        if not active() then return end
+        if Network.isConnected and not Network:isConnected() then return stop("Offline. Reconnect to finish.") end
+        job(work,function(ok,result)
+            if not active() then return end
+            if not ok or not result then return stop("Download interrupted. Try again later.") end
+            local success=pcall(done,result)
+            if not success then stop("Couldn’t update "..names[service].." downloads.") end
+        end)
+    end
+    local page
+    local function process(batch)
+        local todo={}
+        local added=0
+        for _,b in ipairs(batch.items) do
+            local key=b.bookmark_id or b.story_hash or b.story_id
+            if key and not seen[tostring(key)] then
+                key=tostring(key)
+                seen[key]=true
+                ordered[#ordered+1]=key
+                added=added+1
+                local cached=existing[key]
+                local feed=tostring(b.story_feed_id or b.feed_id or "")
+                b.wantFull=news and G_reader_settings:readSetting("readingroom_full_text_"..feed)==true
+                if not cached or not store.exists(file,cached) or (b.wantFull and not cached.full) then
+                    b.key=key
+                    todo[#todo+1]=b
+                end
+            end
+        end
+        if #batch.items>0 and added==0 then return stop("Repeated page. Previous downloads kept.") end
+        local index=1
+        local function chunk()
+            if index>#todo then
+                if batch.next then return page(batch.next) end
+                if skipped>0 and not checkpoint(false) then return end
+                if skipped>0 then return stop(skipped.." unavailable. Previous downloads kept.") end
+                if checkpoint(true) then stop() end
+                return
+            end
+            local last=math.min(index+3,#todo)
+            -- Plain NewsBlur feed text needs no additional network calls.
+            if news then
+                local i=index
+                while i<=#todo and not todo[i].wantFull and (todo[i].story_content or "")~="" do i=i+1 end
+                last=math.max(last,i-1)
+            end
+            run(function()
+                local items={}
+                for i=index,last do
+                    local ok,item=pcall(article,api,news,todo[i])
+                    if ok and item then items[#items+1]=item end
+                end
+                return true,items
+            end,function(items)
+                skipped=skipped+last-index+1-#items
+                for _,item in ipairs(items) do
+                    if not ticket.removed[item.id] then
+                        if not store.save(file,item.id,item.story_content) then
+                            return stop("Download paused. Check free space.")
+                        end
+                        item.story_content=nil
+                        existing[item.id]=item
+                    end
+                end
+                index=last+1
+                if not checkpoint(false) then return end
+                if not news and #items==0 and skipped>=4 then
+                    return stop("Instapaper couldn’t supply more text. Try again later.")
+                end
+                chunk()
+            end)
+        end
+        chunk()
+    end
+    page=function(cursor) run(function()return list(api,news,cursor)end,process) end
+    if not auto then notice("Saving unread "..names[service].." articles…") end
+    page(news and 1 or 0)
+end
+
+function Offline.auto(owner,force)
+    if G_reader_settings:readSetting(setting)==false then return end
+    if Network.isConnected and not Network:isConnected() then return end
+    for _,service in ipairs({"newsblur","instapaper"}) do start(owner,service,true,force) end
 end
 
 function Offline.download(owner,service)
-    local client,id=account(owner,service)
-    if not client or not id then return notice("Sign in to "..names[service].." first.") end
-    if owner.downloading then return notice("A download is already running.") end
-    View.connected(function()
-        local active,key=account(owner,service)
-        if owner.downloading or client~=active or key~=id then return end
-        owner.downloading=service
-        notice("Saving unread "..names[service].." articles…")
-        job(function()return collect(client,service)end,function(ok,result)
-            owner.downloading=nil
-            local _,current=account(owner,service)
-            if current~=id then return end
-            if result=="empty" then return notice("No unread articles. Previous download kept.") end
-            if not ok or not write(location(service,id),result) then
-                return notice("Download failed. Check Wi-Fi and available space.")
-            end
-            notice(#result.stories.." saved for offline reading."..(result.skipped>0 and " "..result.skipped.." skipped." or ""))
-        end)
-    end)
+    View.connected(function()start(owner,service,false,true)end)
 end
 
 function Offline.list(owner,service,page)
-    local snapshot=load(owner,service)
+    local snapshot,file=load(owner,service)
     if not snapshot or #snapshot.stories==0 then return notice("Download unread articles first.") end
     local rows={}
     local stories=snapshot.stories
+    page=math.min(page,math.ceil(#stories/6))
     local start=(page-1)*6+1
     for i=start,math.min(start+5,#stories) do
         local item=stories[i]
         local title=item.story_title:gsub("%s+"," ")
         if #title>95 then title=require("util").fixUtf8(title:sub(1,92),"").."…" end
         rows[#rows+1]={title,function()
+            local _,id=account(owner,service)
+            if not id or store.location(service,id)~=file then return end
+            local article={}
+            for k,v in pairs(item) do article[k]=v end
+            article.story_content=store.body(file,item)
+            if not article.story_content then return notice("Missing text. Refresh your downloads.") end
             local browser={owner=owner,section="offline",back=function() Offline.list(owner,service,page) end}
-            if not require("readingroom_article").open(browser,item,item.source,View.painter,i) then
+            if not require("readingroom_article").open(browser,article,item.source,View.painter,i) then
                 notice("Couldn’t open the saved text.")
             end
         end}
@@ -135,24 +268,41 @@ end
 
 function Offline.menu(owner)
     local rows={}
+    local saved=false
+    local automatic=G_reader_settings:readSetting(setting)~=false
+    rows[#rows+1]={automatic and "Automatic downloads · On" or "Automatic downloads · Off",function()
+        G_reader_settings:saveSetting(setting,not automatic)
+        if automatic then
+            for service,ticket in pairs(owner.downloads or {}) do
+                if ticket.auto then owner.downloads[service]=nil end
+            end
+        else Offline.auto(owner,true) end
+        Offline.menu(owner)
+    end}
     for _,service in ipairs({"newsblur","instapaper"}) do
         local snapshot=load(owner,service)
         if snapshot and #snapshot.stories>0 then
+            saved=true
             rows[#rows+1]={names[service].." · "..#snapshot.stories.." saved",function() Offline.list(owner,service,1) end}
         end
-        rows[#rows+1]={"Download "..names[service].." unread",function() Offline.download(owner,service) end}
+        local busy=owner.downloads and owner.downloads[service]
+        local error=owner.offlineErrors and owner.offlineErrors[service]
+        local label=busy and ("Syncing "..names[service].." · "..busy.count) or
+            (error and "Retry " or "Download ")..names[service].." unread"
+        rows[#rows+1]={label,function() Offline.download(owner,service) end}
     end
     if owner.ui.rssreader then rows[#rows+1]={"RSS Reader downloads",function()owner.ui.rssreader:onRSSReaderOffline()end} end
-    if #rows>3 then
+    if saved then
         rows[#rows+1]={"Clear downloads…",function()
             owner:choices("Remove Reading Room copies from this device?",{{"Cancel"},{"Remove",function()
                 for service in pairs(names) do
+                    if owner.downloads then owner.downloads[service]=nil end
                     local _,id=account(owner,service)
-                    if id then store.remove(location(service,id)) end
+                    if id then store.remove(store.location(service,id)) end
                 end
             end}})
         end}
     end
-    owner:choices("Offline reading · up to 20 per service",rows)
+    owner:choices("Offline reading",rows)
 end
 return Offline
