@@ -45,12 +45,12 @@ function saveModes(){
   try{localStorage.setItem(storageKey,JSON.stringify(modes.map(([key])=>key)))}catch{}
 }
 const hints={
-  contents:'Back to stories',article:'Show full text for this publication',
+  'chevron.left':'Back to stories',article:'Show full text for this publication',
   'article.fill':'Use the feed for this publication',text:'Reading settings',
   'chevron.first':'Previous story','chevron.last':'Next story',
   'star.empty':'Star article','star.full':'Starred',more:'More options'
 }
-let controls=[]
+let controls=[], paintingPage=false
 const host={
   dialog(title,labels){
     choices.replaceChildren()
@@ -88,9 +88,12 @@ const host={
     message.textContent=text
     hide=setTimeout(()=>message.textContent='',3200)
   },
-  rect(x,y,w,h,c){
+  rect(x,y,w,h,c,radius){
     ctx.fillStyle=gray(c)
-    ctx.fillRect(x,y,w,h)
+    if(!radius)return ctx.fillRect(x,y,w,h)
+    ctx.beginPath()
+    ctx.roundRect(x,y,w,h,radius)
+    ctx.fill()
   },
   border(x,y,w,h,stroke,c,radius){
     ctx.beginPath()
@@ -114,7 +117,7 @@ const host={
     ctx.globalAlpha=dim ? .28 : 1
     ctx.drawImage(images.get(name),x,y,w,h)
     const hint=name.startsWith('./icons/') && hints[name.slice('./icons/'.length,-4)]
-    if(hint)controls.push({x:x+w/2,y:y+h/2,size:w,hint})
+    if(paintingPage && hint)controls.push({x:x+w/2,y:y+h/2,size:w,hint})
     ctx.restore()
   },
   layout(body,css,fontSize,w,h){
@@ -132,7 +135,12 @@ const host={
     Object.assign(page.style,{display:'block',width:w+'px',height:h+'px'})
     return Math.max(1,Math.round(column.scrollWidth/w))
   },
-  page(x,y,n){
+  page(x,y,n,stroke){
+    // Expose the unchanged HTML page through the canvas. Lua paints the
+    // selector on top of it, just as it does on the Kindle framebuffer.
+    paintingPage=true
+    ctx.clearRect(x,y,parseInt(page.style.width),parseInt(page.style.height))
+    column.style.webkitTextStrokeWidth=(stroke*.38)+'px'
     Object.assign(page.style,{display:'block',left:x+'px',top:y+'px'})
     column.style.transform='translateX('+(-(n-1)*100)+'%)'
   }
@@ -149,10 +157,11 @@ function resize(){
 function run(action,...args){
   if(!dispatch) return
   controls=[]
-  page.style.display='none'
+  paintingPage=false
   choices.hidden=true
   try{
     const view=dispatch(action,...args)
+    if(view==='news'||view==='instapaper')page.style.display='none'
     paper.dataset.view=view
     scene.value=view
     find('#status').textContent=canvas.width+' × '+canvas.height+' · Sample'

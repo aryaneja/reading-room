@@ -10,6 +10,7 @@ local Network = require("ui/network/manager")
 local Assets = require("rssreader_html_resources")
 local Images = require("readingroom_images")
 local Fonts = require("readingroom_fonts")
+local Weight = require("readingroom_weight")
 local url = require("socket.url")
 local util = require("util")
 local job = require("readingroom_job")
@@ -22,7 +23,7 @@ local familySetting="readingroom_news_font_family"
 local spacingSetting="readingroom_news_line_spacing"
 local boldSetting="readingroom_news_bold"
 local extraRows=78*math.floor((#families-1)/3)
-local panelHeight=252+extraRows
+local panelHeight=346+extraRows
 local barHeight=92
 local sequence=0
 local css=[[
@@ -66,7 +67,9 @@ function Reader:init()
     self.base=Assets.ensureBaseDirectory()
     self.spacing=G_reader_settings:readSetting(spacingSetting)
     if not spacing[self.spacing] then self.spacing=2 end
-    self.bold=G_reader_settings:readSetting(boldSetting)==true
+    local bold=G_reader_settings:readSetting(boldSetting)
+    -- Migrate the old on/off choice when the saved value is a boolean.
+    self.bold=bold==true and 5 or math.min(5,math.max(0,math.floor(tonumber(bold) or 0)))
     self.font=math.min(43,math.max(23,tonumber(G_reader_settings:readSetting(setting)) or 30))
     self.parts={}
     -- In an aggregate list use the actual feed, never the aggregate ID.
@@ -106,7 +109,7 @@ function Reader:layout(mode,font)
             self.browser.section=="instapaper" and "<p>Instapaper returned no readable text.</p>" or "<p>No feed text. Tap the document icon for full text.</p>"
     end
     local top=round(34*self.scale)
-    local bottom=barHeight+20+(self.options and panelHeight or 0)
+    local bottom=barHeight+20
     local box=Html:new{dialog=self,dimen=Geom:new{x=0,y=0,w=self.dimen.w-2*self.margin,
         h=self.dimen.h-top-round(bottom*self.scale)}}
     local ok=pcall(function()
@@ -118,8 +121,7 @@ function Reader:layout(mode,font)
                 notice("Couldn’t load the selected font. Using the default serif.")
             end
         end
-        local style=declarations..css.."body {font-family:"..family..";line-height:"..spacing[self.spacing]..
-            ";font-weight:"..(self.bold and "bold" or "normal")..";}"
+        local style=declarations..css.."body {font-family:"..family..";line-height:"..spacing[self.spacing]..";}"
         if pictures then style=style.."img { max-height:"..math.floor(box.dimen.h*.83).."pt; }" end
         box:setContent(self.header..body,style,round(font*self.scale),false,false,self.base)
         assert(box.page_count>0)
@@ -297,12 +299,19 @@ function Reader:onCloseWidget()
     for _,root in ipairs(self.roots) do cleanup(root) end
 end
 function Reader:onSetDimensions() self:close() end
+-- Opening and dismissing the popup must leave the existing page intact.
 function Reader:toggleOptions()
-    local opening=not self.options
-    if opening then self.anchor=(self.box.page_number-1)/self.box.page_count end
-    self.options=opening
-    if not self:layout(self.mode,self.font) then self.options=not opening end
-    if not self.options then self.anchor=nil end
+    self.options=not self.options
+    self.anchor=self.options and (self.box.page_number-1)/self.box.page_count or nil
+    self.controls=nil
+    UI:setDirty(self,"ui")
+end
+
+function Reader:setBold(level)
+    if self.bold==level then return end
+    self.bold=level
+    G_reader_settings:saveSetting(boldSetting,level)
+    UI:setDirty(self,"ui")
 end
 
 function Reader:change(field,key,value)
@@ -316,54 +325,67 @@ function Reader:change(field,key,value)
     end
 end
 
--- The article reflows above the type panel. Keep the same reading anchor.
-function Reader:drawOptions(text,rect)
+function Reader:drawOptions(bb,text)
+    local width=900
+    local left=math.max(44,self.w*self.bar.type-width/2)
+    local top=self.h-barHeight-18-panelHeight
+    local start,area=left+174,width-202
+    local span=area/3
+    self.popup={left=left,top=top,right=left+width,bottom=top+panelHeight}
     self.controls={}
+    local function panel(x,y,w,h,r,color)
+        bb:paintRoundedRect(round(x*self.scale),round(y*self.scale),round(w*self.scale),
+            round(h*self.scale),color,round(r*self.scale))
+    end
+    panel(left+3,top+6,width,panelHeight,20,light)
+    panel(left,top,width,panelHeight,20,black)
+    panel(left+2,top+2,width-4,panelHeight-4,18,white)
+    local function label(title,y)
+        text(title,"tfont",23,left+26,y,138)
+    end
     local function button(x,y,w,title,selected,fn,face)
-        rect(x,y,w,62,selected and black or BB.COLOR_GRAY_E)
-        text(title,face or "tfont",23,x+w/2,y+31,w-12,"center",selected and white or black)
-        table.insert(self.controls,{x=x,y=y,w=w,fn=fn})
+        panel(x+4,y-31,w-8,62,9,selected and black or BB.COLOR_GRAY_E)
+        text(title,face or "tfont",23,x+w/2,y,w-18,"center",selected and white or black)
+        table.insert(self.controls,{x=x,y=y-37,w=w,h=74,fn=fn})
     end
-    local left,span=207,(self.w-241)/3
-    local function row(title,y,names,field,key,faces)
-        text(title,"cfont",24,34,y+31,left-46)
-        for i,name in ipairs(names) do
-            button(left+(i-1)*span,y,span-6,name,self[field]==i,function()
-                self:change(field,key,i)
-            end,faces and faces[i])
-        end
-    end
-    local top=self.h-barHeight-panelHeight
-    rect(0,top,self.w,2,light)
-    text("Typeface","cfont",24,34,top+48,left-46)
+    local y=top+56
+    label("Typeface",y)
     for i,item in ipairs(families) do
-        local x=left+((i-1)%3)*span
-        local y=top+17+math.floor((i-1)/3)*78
-        button(x,y,span-6,item.name,self.family==i,function()
+        button(start+((i-1)%3)*span,y+math.floor((i-1)/3)*78,span,item.name,self.family==i,function()
             self:change("family",familySetting,i)
         end,item.face)
     end
-    row("Spacing",top+95+extraRows,{"Compact","Normal","Wide"},"spacing",spacingSetting)
-    local y=top+173+extraRows
-    text("Size","cfont",24,34,y+31,left-46)
-    button(left,y,span*.62,"A-",false,function()
+    y=y+78+extraRows
+    label("Size",y)
+    button(start,y,span,"A−",false,function()
         self:change("font",setting,math.max(23,self.font-2))
     end)
-    text(tostring(self.font),"tfont",25,left+span*.91,y+31,span*.53,"center")
-    button(left+span*1.20,y,span*.62,"A+",false,function()
+    text(tostring(self.font),"tfont",25,start+area/2,y,span,"center")
+    button(start+span*2,y,span,"A+",false,function()
         self:change("font",setting,math.min(43,self.font+2))
     end)
-    button(left+span*2,y,span-6,"Bold",self.bold,function()
-        self:change("bold",boldSetting,not self.bold)
-    end)
+    y=y+78
+    label("Bold",y)
+    for level=0,5 do
+        button(start+level*area/6,y,area/6,tostring(level),self.bold==level,function()
+            self:setBold(level)
+        end)
+    end
+    y=y+78
+    label("Spacing",y)
+    for i,name in ipairs({"Compact","Normal","Wide"}) do
+        button(start+(i-1)*span,y,span,name,self.spacing==i,function()
+            self:change("spacing",spacingSetting,i)
+        end)
+    end
 end
 
 -- The footer is the only chrome. Positions also define the touch targets.
-local newsBar={list=.07,mode=.21,type=.35,page=.50,prev=.74,next=.925}
-local savedBar={list=.07,star=.21,type=.35,page=.50,more=.65,prev=.79,next=.93}
+local newsBar={back=.07,mode=.21,type=.35,page=.50,prev=.74,next=.925}
+local savedBar={back=.07,star=.21,type=.35,page=.50,more=.65,prev=.79,next=.93}
 
 function Reader:barTap(action)
-    if action=="list" then return self:close() end
+    if action=="back" then return self:close() end
     if self.busy then return end
     if action=="type" then self:toggleOptions()
     elseif action=="mode" then self:toggleMode()
@@ -378,14 +400,17 @@ function Reader:onGesture(g)
     self.browser.owner:attempt(function()
         local x,y=g.pos.x/self.scale,g.pos.y/self.scale
         local footer=y>=self.h-barHeight
-        if self.options and not footer then
+        if self.options then
             if g.ges~="tap" then return end
             for _,button in ipairs(self.controls or {}) do
-                if x>=button.x and x<button.x+button.w and y>=button.y and y<button.y+62 then
+                if x>=button.x and x<button.x+button.w and y>=button.y and y<button.y+button.h then
                     return button.fn()
                 end
             end
-            if y<self.h-barHeight-panelHeight then self:toggleOptions() end
+            local popup=self.popup
+            if not popup or x<popup.left or x>=popup.right or y<popup.top or y>=popup.bottom then
+                self:toggleOptions()
+            end
         elseif footer then
             if g.ges~="tap" then return end
             for action,position in pairs(self.bar) do
@@ -407,11 +432,12 @@ function Reader:draw(bb)
     local text,rect,icon=self.painter(bb,self.scale,nil,self.browser.owner.path)
     local w,h,box=self.w,self.h,self.box
     rect(0,0,w,h,white)
+    Weight.apply(box,self.bold)
     box:paintTo(bb,self.margin,self.top)
-    if self.options then self:drawOptions(text,rect) end
+    if self.options then self:drawOptions(bb,text) end
     local bar,cy=self.bar,h-barHeight/2
     rect(0,h-barHeight,w,2,light)
-    icon("contents",w*bar.list,cy,41)
+    icon("chevron.left",w*bar.back,cy,43)
     if bar.mode then
         icon(self.mode=="full" and "article.fill" or "article",w*bar.mode,cy,42)
         if self.request then icon("more",w*bar.mode,cy+31,23) end

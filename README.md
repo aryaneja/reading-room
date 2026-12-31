@@ -15,8 +15,8 @@ This opens a self-contained local HTML file in your default browser. Once built,
 
 - Tap **NewsBlur** or **Instapaper** at the top to switch services. The desktop toolbar restarts at either list or at **Article**, **Full text** or **Saved article**. The selection becomes the starting screen on refresh. **Rotate** restarts the selected screen in the other orientation. **Reset** clears the sample state.
 - Choose **Unread** or **All** beside **Publishers** to filter the left pane. This is independent of the story filter. The preview starts with unread publishers. Reading the last story hides a publisher and any empty parent folders.
-- Open a headline and tap **Aa** for typeface, spacing, size and bold. Tap the same icon or the article to close the panel. The preview remembers your choices until you reset or reload. The Kindle saves them in KOReader settings.
-- Double chevrons switch stories. Swipe or tap the left or right side of the article to turn pages. The page count is informational. The list icon returns to the headlines. On desktop, press **Shift + ← / →** to switch stories and **← / →** to turn pages. Escape goes back.
+- Open a headline and tap **Aa** for a floating panel with typeface, size, bold and spacing controls. Tap **Aa** again or tap outside to dismiss it. Opening and closing the panel preserves the current page. The preview remembers your choices until you reset or reload. The Kindle saves them in KOReader settings.
+- Double chevrons switch stories. Swipe or tap the left or right side of the article to turn pages. The page count is informational. The single back arrow returns to the headlines. On desktop, press **Shift + ← / →** to switch stories and **← / →** to turn pages. Escape goes back.
 - Run `npm test` for navigation checks at three resolutions. Use `npm run build` to create `dist/Reading Room.html` without opening it.
 
 ### Reading articles
@@ -38,6 +38,8 @@ The preview substitutes synthetic stories, local artwork, a canvas and browser H
 ### Fonts and images
 
 **Aa** lists available faces, preferring Bookerly, Amazon Ember and Caecilia. Each platform uses its own installed fonts. The Kindle reads KOReader’s font list and stages selected font files in its local RSS cache for MuPDF. Device fonts are excluded from the package and repository. The plugin and preview use the same original monochrome SVG controls, with no system icon font required.
+
+**Bold** has six levels, from 0 (original strokes) to 5 (heaviest). The Paperwhite thickens strokes within the rendered text bounds. The browser uses a similar text stroke, so exact weights can differ. Changing boldness preserves line breaks. Typeface, size and spacing changes repaginate the article.
 
 Opening an Instapaper article or a NewsBlur story in Feed or Full text starts background image downloads. The Kindle contacts the image hosts directly. Successful images are shared between views while the article is open, then removed on close. Missing images get a second attempt, using an alternate URL if available. Reading Room retries missing images automatically when Wi-Fi reconnects. An offline reader can continue with the text. A publisher can block an image or serve a format the renderer cannot display.
 

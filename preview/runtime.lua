@@ -43,10 +43,12 @@ function Html:setContent(body,css,font)
     self.page_count=math.floor(host:layout(body,css,font,self.dimen.w,self.dimen.h))
 end
 function Html:setPageNumber(n) self.page_number=n end
-function Html:paintTo(_,x,y) host:page(x,y,self.page_number) end
+function Html:setStrokeLevel(level) self.stroke=level end
+function Html:paintTo(_,x,y) host:page(x,y,self.page_number,self.stroke) end
 mod["ui/widget/htmlboxwidget"]=Html
 local bb={}
 function bb:paintRect(...) host:rect(...) end
+function bb:paintRoundedRect(...) host:rect(...) end
 function bb:paintBorder(...) host:border(...) end
 
 local stack={}

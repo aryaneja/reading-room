@@ -5,6 +5,7 @@ import {source, modules} from './source.mjs'
 const boot = fengari.load(source(), 'reading-room')
 for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   let labels, content, size, page, hasPicture, styles, icons, menu
+  let layouts=0,weight
   const host = {
     measure: (text,face,sz,limit) => Math.min(text.length*sz*.53,limit ?? width),
     text: text => labels.push(text),
@@ -14,13 +15,14 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
     border(){}, icon:name=>icons.push(name), notice:assert.fail,
     dialog:(title,rows)=>menu=rows.split("\n"),
     layout(html,css,font) {
+      layouts++
       content=html
       styles=css
       size=font
       hasPicture=html.includes('src="rail.svg"')
       return html.includes('Breakfast at the border') ? 3 : 1
     },
-    page(x,y,n) { page=n }
+    page(x,y,n,bold) { page=n; weight=bold }
   }
   const dispatch=boot(host,width,height)
   const scale=Math.min(width/1000,height/880)
@@ -69,27 +71,45 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   assert.equal(tap(w-90,200),'article')
   assert(hasPicture && !content.includes('Breakfast at the border'))
   assert(icons.includes('./icons/article.svg'))
-  assert(!icons.some(icon=>/picture|chevron\.(left|right)/.test(icon)))
+  assert.equal(icons.filter(icon=>icon.endsWith('/chevron.left.svg')).length,1)
+  assert(!icons.some(icon=>/picture|contents|chevron\.right/.test(icon)))
   assert.equal(tap(.215*w,h-46),'full')
   assert(icons.includes('./icons/article.fill.svg'))
   assert(hasPicture && content.includes('Breakfast at the border'))
   const before=size
-  tap(w*.36,h-46)
-  assert(labels.includes('Typeface') && labels.includes('Bold'))
-  const span=(w-241)/3, firstRow=h-92-252+48
-  tap(207+span*1.5,firstRow)
-  assert(styles.includes('font-family:sans-serif;'))
-  tap(207+span*2.5,firstRow)
-  assert(styles.includes('font-family:monospace;'))
-  tap(207+span*2.5,firstRow+78)
-  assert(styles.includes('line-height:1.62;'))
-  tap(207+span*1.5,firstRow+156)
-  assert(size>before)
-  tap(207+span*2.5,firstRow+156)
-  assert(styles.includes('font-weight:bold;'))
-  tap(w*.36,h-46)
-  assert(!labels.includes('Typeface'))
   send('swipe',500,300,'west')
+  assert.equal(page,2)
+  const originalLayouts=layouts
+  const start=Math.max(44,w*.35-450)+174,span=698/3,firstRow=h-400
+  const popup=()=>tap(w*.35,h-46)
+  popup()
+  assert(labels.includes('Typeface') && labels.includes('Bold') && labels.includes('2 / 3'))
+  assert.equal(layouts,originalLayouts)
+  tap(w*.9,30) // Outside dismisses without following the tap through.
+  assert.equal(page,2)
+  assert(!labels.includes('Typeface'))
+  popup()
+  for(const step of [1,2,3,4,5,0,3]){
+    tap(start+(step+.5)*span/2,firstRow+156)
+    assert.equal(weight,step)
+    assert.equal(page,2)
+    assert.equal(layouts,originalLayouts)
+  }
+  popup()
+  assert.equal(layouts,originalLayouts)
+  assert.equal(page,2)
+  popup()
+  tap(start+span*1.5,firstRow)
+  assert(styles.includes('font-family:sans-serif;'))
+  tap(start+span*2.5,firstRow)
+  assert(styles.includes('font-family:monospace;'))
+  tap(start+span*2.5,firstRow+234)
+  assert(styles.includes('line-height:1.62;'))
+  tap(start+span*2.5,firstRow+78)
+  assert(size>before)
+  popup()
+  assert(!labels.includes('Typeface'))
+  assert.equal(layouts,originalLayouts+4)
   assert.equal(page,2)
   tap(w*.50,h-46)
   assert.equal(page,2)
@@ -100,7 +120,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   assert.equal(content,first)
   assert.equal(storyStep(1),'full')
   assert(content.includes('What makes a library'))
-  assert(styles.includes('font-family:monospace;') && size>before)
+  assert(styles.includes('font-family:monospace;') && size>before && weight===3)
   storyStep(-1)
   assert.equal(content,first)
   for(let i=2;i<=15;i++){
@@ -135,6 +155,12 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   assert(!['Stories','Images','Previous story','Next story','Feed','More'].some(t=>labels.includes(t)))
   tap(w*.21,h-46)
   assert(icons.includes('./icons/star.full.svg'))
+  assert(icons.includes('./icons/chevron.left.svg') && weight===3)
+  const savedLayouts=layouts
+  popup()
+  send('back')
+  assert.equal(layouts,savedLayouts)
+  assert(!labels.includes('Typeface'))
   tap(w*.6,h/2)
   assert.equal(page,2)
   storyStep(1)
@@ -193,11 +219,47 @@ choices('full')
 assert(header.includes('src="rail.svg"') && style.includes('font-family:"Bookerly"'))
 choices('tap',455,1620)
 assert(['Bookerly','Caecilia','Amazon Ember','Palatino'].every(name=>buttons.includes(name)))
-choices('tap',425,1680-(92+408-126)*1.264)
+choices('tap',425,1680-(400+78)*1.264)
 assert(style.includes('font-family:"Palatino"'))
 choices('back')
 choices('tap',1180,1630)
 assert(style.includes('font-family:"Palatino"'))
+
+// Use a tiny grayscale page to exercise the native stroke expansion path.
+// Only pixels in the text bounds may change. A redraw must not add more ink.
+fengari.load(modules()+String.raw`
+package.loaded["ffi/blitbuffer"]={TYPE_BB8=1}
+local weight=require("readingroom_weight")
+local function buffer()
+    local b={}
+    for y=0,8 do
+        b[y]={}
+        for x=0,8 do b[y][x]={a=x==3 and 0 or 255} end
+    end
+    function b:getType() return 1 end
+    function b:getWidth() return 9 end
+    function b:getHeight() return 9 end
+    function b:getRotation() return 0 end
+    function b:getPixelP(x,y) assert(x==0); return self[y] end
+    function b:copy() return buffer() end
+    function b:free() end
+    return b
+end
+local renders=0
+local box={page_number=1,page_boxes={{x0=-10,x1=99,y0=-5,y1=4}}}
+function box:_render() if not self.bb then renders=renders+1; self.bb=buffer() end end
+function box:freeBb() self.bb=nil end
+for _,step in ipairs({0,1,2,3,4,5,3,0}) do
+    weight.apply(box,step)
+    box:_render()
+    local count=renders
+    weight.apply(box,step)
+    assert(count==renders)
+    assert(box.bb[2][2].a==255-step*51 and box.bb[2][4].a==255-step*51)
+    assert(box.bb[2][3].a==0 and box.bb[7][2].a==255)
+end
+`,'weights')()
+console.log('Passed six native ink levels, clipping and repeated paints')
 
 // Run the shared Lua media logic with simulated downloads and no network.
 fengari.load(modules()+String.raw`
