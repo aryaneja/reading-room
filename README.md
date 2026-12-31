@@ -19,7 +19,7 @@ Reading Room runs inside [KOReader](https://github.com/koreader/koreader). Start
 2. Sign in through **Search → RSS Reader** for NewsBlur and **Tools → Instapaper** for saved articles. Check that each plugin can load your account.
 3. Exit KOReader. Download **ReadingRoom.zip** from the [latest release](https://github.com/aryaneja/reading-room/releases/latest) and unzip it on your computer.
 4. Copy the entire `readingroom.koplugin` folder into `koreader/plugins/` on the Kindle. For the single Library icon, also copy `ReadingRoom.sh` into `documents/`.
-5. Disconnect USB, enable Wi-Fi and open **Reading Room** in the Kindle Library or **Tools → Reading Room** in KOReader. It starts in NewsBlur. Tap **Instapaper** in the top bar to switch.
+5. Disconnect USB, enable Wi-Fi and open **Reading Room** in the Kindle Library or **Tools → Reading Room** in KOReader. It starts in NewsBlur. Tap the **I** icon in the top bar to switch to Instapaper.
 
 The final paths on the device should look like this.
 
@@ -38,8 +38,9 @@ koreader/plugins/readingroom.koplugin/icons/…
 
 | Where | What to do |
 | --- | --- |
+| Home | Switch services with the two centre icons. Tap the sun for brightness and warmth or the moon to toggle dark mode. The download icon opens offline status. |
 | NewsBlur | Filter publishers and headlines independently with **Unread** or **All**. Hold a headline to mark it read or unread, or save it to Instapaper. |
-| NewsBlur article | Tap the Instapaper **I** to save the original link. A checkmark confirms the save. The envelope marks a story unread. Tap the document to switch between feed and full text. The choice is remembered per publication. Double arrows switch stories. |
+| NewsBlur article | Tap **…** to save the original link to Instapaper or change the story’s read status. Tap the document to switch between feed and full text. The choice is remembered per publication. Double arrows switch stories. |
 | Web links | Tap the article title ↗ or an underlined link for [reading and browser options](#opening-links). Hold a NewsBlur article to save it. |
 | Instapaper article | Tap the star to favourite, the box to archive immediately, or the bin to delete after confirmation. Archive and Delete return you to the collection. |
 | Any article | Tap the left or right side or swipe to turn pages. Tap **Aa** for lighting, dark mode, typeface, size, six bold levels and line spacing. The back arrow returns to headlines. |
@@ -47,11 +48,11 @@ koreader/plugins/readingroom.koplugin/icons/…
 
 In **Aa**, tap or drag a brightness or warmth bar, or use **−** and **+** for single steps. The available controls and levels depend on the device. **Dark mode** uses KOReader’s night setting and also applies to the lists and menus. Changing these display settings keeps the article on the same page. The desktop preview simulates the lighting.
 
-Lists show the publication, headline and estimated reading time at 220 words per minute. The estimate uses the service’s word count or the available article text. A short feed excerpt can underestimate the full article. Instapaper articles without counts get estimates once opened. Archiving and deleting update the cached list in place.
+Lists show a site icon or initial, publisher, headline and publication age when available. Instapaper uses the date saved if it lacks a publication date. Reading times assume 220 words per minute. A short feed excerpt can underestimate the full article. Instapaper estimates use supplied word counts or downloaded text. With automatic downloads on, visible entries still missing a count can fetch text in the background without opening the article. No estimate appears if readable text and counts are both unavailable. Archiving and deleting update the cached list in place.
 
 Tap the centre of an article to hide or restore the toolbar without repaginating. Tap the page count to jump to a heading, the beginning or end, or open an image. Tap an unlinked image for KOReader’s zoom and pan viewer. Links on images keep their original destination.
 
-Tap **Aa → Layout** (beside the font size) to adjust margins, paragraph spacing, alignment and the progress line with estimated minutes remaining. NewsBlur retains the last 100 article positions on this device. Reopen the same story in **All** to resume it. Instapaper uses its synced positions.
+Tap **Aa → Layout** (beside the font size) to adjust margins, paragraph spacing and alignment. The toolbar shows just the current and total page numbers for progress. NewsBlur retains the last 100 article positions on this device. Reopen the same story in **All** to resume it. Instapaper uses its synced positions.
 
 ### Article formatting
 
@@ -90,11 +91,11 @@ Reading Room automatically saves unread text from both signed-in services when i
 
 NewsBlur starts from saved headlines and reconnects in the background. Offline, you can browse downloaded articles by publisher, mark read or unread, save links to Instapaper, and star or archive saved articles. Deletion requires a connection. Pending actions are stored locally by account, separately from downloads. They retry on reconnect or from **Offline reading → Retry pending changes**. Sync before changing accounts.
 
-Open **Menu → Offline reading** to check progress, select a saved list, retry a download or turn automatic downloads off. Reading through this menu leaves your online read status unchanged. Downloaded images are available offline. External links and missing images need a connection. The image cache is trimmed after a successful scan, with a choice of 32, 128 or 512 MB per account. The small download mark on a cached list indicates saved text, not a guarantee that every illustration is available.
+The download icon beside the menu shows sync activity and the number of articles processed, then the saved total. Tap it or open **Menu → Offline reading** for per-service counts, the last completed scan time, partial downloads and retry options. Reading through this menu leaves your online read status unchanged. Downloaded images are available offline. External links and missing images need a connection. The image cache is trimmed after a successful scan, with a choice of 32, 128 or 512 MB per account. The small download mark on a cached list indicates saved text, not a guarantee that every illustration is available.
 
 There is no fixed article count in Reading Room. It walks the unread pages returned by NewsBlur and Instapaper v2. Instapaper v1 exposes only one batch (up to 500). NewsBlur uses your full-text preference with feed text as a fallback. Text is stored separately for each article, with a 16 MiB index per account and 128 MiB of device space held in reserve.
 
-A completed scan mirrors the current unread list. Interrupted scans keep existing copies and save progress for the next attempt. To remove copies, turn off automatic downloads and choose **Clear downloads** before signing out. **RSS Reader downloads** opens the RSS Reader plugin’s own library.
+Exiting KOReader clears in-memory lists. Downloaded articles and the last saved NewsBlur publisher names stay on disk. A completed scan mirrors the current unread list, so articles that are no longer unread can disappear after sync. Interrupted scans keep existing copies and save progress for the next attempt. To remove copies, turn off automatic downloads and choose **Clear downloads** before signing out. **RSS Reader downloads** opens the RSS Reader plugin’s own library.
 
 ## Wi-Fi and sleep
 
@@ -102,7 +103,7 @@ Reading Room asks KOReader to reconnect automatically when a request needs Wi-Fi
 
 ## Accounts and privacy
 
-The service plugins handle sign-in. Reading Room uses their existing sessions and syncs actions such as marking stories read, archiving articles and saving Instapaper progress. Opening an article can contact third-party image hosts. **Read here** and browsers contact the linked website. Reading preferences are stored in KOReader settings. The reader keeps recent articles in memory and uses temporary font files. With automatic downloads enabled, image files are cached locally by account. Opening a story can preload images for the next available article. Clear downloads to remove the cached images. Downloads, reading positions, linked pages and pending changes are stored unencrypted under KOReader’s settings folder in account-specific files beginning with `readingroom-`. Image files are under `cache/rssreader/rr-*`. Clearing downloads also removes cached pictures, linked pages and local NewsBlur positions. Pending changes are retained until synced. Keep that folder private.
+The service plugins handle sign-in. Reading Room uses their existing sessions and syncs actions such as marking stories read, archiving articles and saving Instapaper progress. With automatic downloads enabled, visible list entries can request `/favicon.ico` directly from a publisher over HTTPS. The request omits article paths and account credentials. Opening an article can contact third-party image hosts. **Read here** and browsers contact the linked website. Reading preferences are stored in KOReader settings. The reader keeps recent articles in memory and uses temporary font files. With automatic downloads enabled, image files are cached locally by account. Opening a story can preload images for the next available article. Clear downloads to remove the cached images. Downloads, reading positions, linked pages and pending changes are stored unencrypted under KOReader’s settings folder in account-specific files beginning with `readingroom-`. Image files are under `cache/rssreader/rr-*`. Clearing downloads also removes cached pictures, icons, publisher names, linked pages and local NewsBlur positions. Pending changes are retained until synced. Keep that folder private.
 
 When reporting a problem, share the plugin versions and steps to reproduce it. Remove account details, tokens, device serial numbers and personal stories from screenshots and logs.
 

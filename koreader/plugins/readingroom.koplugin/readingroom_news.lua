@@ -42,7 +42,7 @@ local function indexTree(root)
                 local id, data = tostring(node.id), node.feed or {}
                 if not feeds[id] then
                     local count = (tonumber(data.ps) or 0) + (tonumber(data.nt) or 0)
-                    feeds[id] = {id=id,title=clean(node.title or id),count=count}
+                    feeds[id] = {id=id,title=clean(node.title or id),count=count,site=data.feed_link}
                     table.insert(order,feeds[id])
                     total = total + count
                 end
@@ -84,7 +84,8 @@ local function downloaded(owner)
         end
     end
     if #s.stories==0 then return end
-    if snapshot.tree then
+    local tree=Offline.publisherTree(owner) or snapshot.tree
+    if tree then
         local assigned={}
         local function rebuild(nodes)
             local rows={}
@@ -93,13 +94,15 @@ local function downloaded(owner)
                     local children=rebuild(node.children)
                     if #children>0 then rows[#rows+1]={title=node.title,folder=node.folder,children=children} end
                 elseif s.feeds[node.id] then
+                    if node.title and node.title~="" then s.feeds[node.id].title=node.title end
+                    s.feeds[node.id].site=node.site
                     assigned[node.id]=true
                     rows[#rows+1]=s.feeds[node.id]
                 end
             end
             return rows
         end
-        local rows=rebuild(snapshot.tree)
+        local rows=rebuild(tree)
         for _,node in ipairs(s.roots) do if not assigned[node.id] then rows[#rows+1]=node end end
         s.roots=rows
     end
@@ -259,6 +262,7 @@ function Browser:refresh()
             local ok, tree = self.client:buildTree(true)
             if not ok then return notify("Could not update subscriptions. Check Wi-Fi and refresh.") end
             local roots, feeds, order = indexTree(tree)
+            Offline.savePublishers(self.owner,self.client,roots)
             local old = self.state
             local first = old and feeds[old.id]
             if not first or (self.unreadSources and first.count==0 and first.id~=aggregate) then
@@ -714,13 +718,14 @@ function Browser:draw(bb)
         local feed=s.feeds[tostring(story.story_feed_id or story.feed_id or s.id)]
         local source=feed and feed.title or story.feed_title or s.feeds[s.id].title
         local title=utils.replaceRightSingleQuoteEntities(story.story_title or story.title or "Untitled story")
+        story.site=feed and feed.site
         self:headline(text,rect,row,idx,source,title,story,unread)
     end
     self:footer(text,rect,icon,s.leftPage,self.sourcePages,s.rightPage,s.more or s.rightPage*self.pageSize<#s.stories)
 end
 
 function Browser:paintTo(bb)
-    local ok,err=pcall(self.draw,self,bb)
+    local ok,err=pcall(self.paint,self,bb)
     if not ok then
         logger.warn("Reading Room: news layout failed",err)
         UI:nextTick(function()
@@ -748,6 +753,7 @@ function Browser:refreshSaved()
         return true,{roots=roots,feeds=feeds,result=result}
     end,function(ok,data)
         self.updating=nil
+        if ok and data then Offline.savePublishers(self.owner,self.client,data.roots) end
         if not ok or self.state~=old or old.id~=id or old.filter~=filter or not data.feeds[id]
             or old.rightPage~=1 or UI:getTopmostVisibleWidget()~=self then return end
         local s={cache={},updated=os.time(),roots=data.roots,feeds=data.feeds,stories={},seen={},

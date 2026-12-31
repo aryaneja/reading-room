@@ -108,7 +108,7 @@ local function storyFor(b,pending)
         b.progress=queued.progress
     end
     local story={bookmark=b,story_title=(b.title and b.title:find("%S") and b.title) or b.url or "Untitled",story_permalink=b.url,
-        author=b.author,timestamp=tonumber(b.pubtime) or b.time,_roomPosition=tonumber(b.progress),
+        author=b.author,timestamp=(tonumber(b.pubtime) or 0)>0 and b.pubtime or b.time,_roomPosition=tonumber(b.progress),
         source=domain and domain:gsub("^www%.","") or "Instapaper"}
     if type(b.image)=="string" and b.image~="" then story._roomImages={original={b.image}} end
     return story
@@ -175,6 +175,71 @@ function Browser:onNetworkConnected()
     end
 end
 
+function Browser:applyLengths()
+    local state,words=self.state,self.cache.words
+    if not state or not words then return end
+    local changed=false
+    for i=(state.rightPage-1)*self.pageSize+1,math.min(state.rightPage*self.pageSize,#state.stories) do
+        local story=state.stories[i]
+        local b=story.bookmark
+        local count=words[tostring(b.bookmark_id)]
+        if count and (tonumber(b.word_count) or 0)<=0 then b.word_count=count;changed=true end
+    end
+    return changed
+end
+
+-- Fill gaps only for visible entries. Prefer the unread mirror and its
+-- running sync to another parse request. Stop as soon as the page changes.
+function Browser:measurePage()
+    if not UI.scheduleIn or self.measuring or not self.state then return end
+    self.measuring=true
+    UI:scheduleIn(.8,function()
+        self.measuring=nil
+        if UI:getTopmostVisibleWidget()~=self or not current(self.plugin,self.cache) or self.loading then return end
+        if self:applyLengths() then self:invalidate() end
+        local state=self.state
+        if self.owner.downloads and self.owner.downloads.instapaper then return end
+        local online=not Queue.offline() and G_reader_settings:readSetting("readingroom_auto_download")~=false
+        local story
+        for i=(state.rightPage-1)*self.pageSize+1,math.min(state.rightPage*self.pageSize,#state.stories) do
+            local item=state.stories[i]
+            if View.minutes(item)=="" and not item.checkedLength and (online or not item.checkedDisk) then
+                story=item
+                break
+            end
+        end
+        if not story then return end
+        local b=story.bookmark
+        local id=tostring(b.bookmark_id)
+        local cached=self.cache.bodies[id]
+        self.measuring=true
+        self:request(function(api)
+            local html=cached and cached.html or Offline.instapaperBody(self.owner,id)
+            local parsed=false
+            if not html and online then
+                html=require("readingroom_images").instapaperBody(api:apiGetArticleHtml(b),b.url)
+                parsed=true
+            end
+            if not html then return {} end
+            local result={}
+            View.minutes(result,html)
+            return {count=result._words,html=parsed and html or nil}
+        end,function(result)
+            self.measuring=nil
+            story.checkedDisk=true
+            story.checkedLength=online or nil
+            if result and result.count and result.count>0 then
+                Offline.rememberLength(self.plugin,{id=id,word_count=result.count})
+                if result.html then
+                    put(self.cache.bodies,id,{html=result.html,created=os.time(),used=os.time()},6,5*1024*1024)
+                end
+                if self:applyLengths() then self:invalidate() end
+            end
+            self:measurePage()
+        end)
+    end)
+end
+
 function Browser:fetch(append,reader,refill)
     local state=self.state
     local offset=append and state.offset or 0
@@ -209,7 +274,7 @@ function Browser:fetch(append,reader,refill)
             if offset>=stopAt then return end
         end
         for _,item in ipairs(items) do
-            item.word_count=item.word_count or counts[tostring(item.bookmark_id)]
+            if (tonumber(item.word_count) or 0)<=0 then item.word_count=counts[tostring(item.bookmark_id)] end
         end
         count=count or #items
         return {items=items,offset=offset+count,total=total,more=api:usesV2() and count>0
@@ -233,6 +298,7 @@ function Browser:fetch(append,reader,refill)
         end
         state.offset,state.total,state.more=batch.offset,batch.total,batch.more and #state.stories>n
         state.downloaded=nil
+        self:applyLengths()
         state.updated,state.used=os.time(),os.time()
         put(self.cache.lists,state.id,state,6)
         if append then
@@ -416,6 +482,7 @@ function Browser:article(i,held,previous)
         story.author=body.author or story.author
         story.story_content=body.html
         View.minutes(story,body.html)
+        Offline.rememberLength(self.plugin,{id=id,word_count=story._words})
         local ok,opened=pcall(function()
             return require("readingroom_article").open(self,story,story.source,View.painter,i,previous)
         end)
@@ -447,6 +514,7 @@ end
 function Browser:draw(bb)
     local text,rect,icon=self:header(bb)
     local w,col,s=self.w,self.split,self.state
+    self:applyLengths()
     local rows={builtins[1],builtins[2],builtins[3]}
     if not self.cache.folders or #self.cache.folders>0 then
         rows[4]={text="Folders",heading=true}
@@ -491,12 +559,13 @@ function Browser:draw(bb)
         local story=s.stories[idx]
         if not story then break end
         self:headline(text,rect,row,idx,story.source,story.story_title,story)
+        if View.minutes(story)=="" and not story.checkedLength then self:measurePage() end
     end
     self:footer(text,rect,icon,self.leftPage,self.pages,s.rightPage,s.more or s.rightPage*self.pageSize<#s.stories)
 end
 
 function Browser:paintTo(bb)
-    local ok,err=pcall(self.draw,self,bb)
+    local ok,err=pcall(self.paint,self,bb)
     if not ok then
         require("logger").warn("Reading Room: Instapaper layout failed",err)
         UI:nextTick(function() self:close(); notice("Instapaper view unavailable. Try again in KOReader.") end)
@@ -511,6 +580,7 @@ function Saved.show(owner,plugin,folder)
     end
     if not plugin._readingRoom or not current(plugin,plugin._readingRoom) then
         plugin._readingRoom={token=plugin.oauth_token,lists={},bodies={}}
+        Offline.snapshot(owner,"instapaper")
     end
     local browser=Browser:new{owner=owner,plugin=plugin,cache=plugin._readingRoom}
     for i,node in ipairs(browser.cache.folders or {}) do

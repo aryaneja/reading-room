@@ -29,11 +29,96 @@ end
 
 Offline.account=account
 
+-- The last subscription tree is independent of slow or interrupted article
+-- downloads. Store the folder hierarchy, publisher labels, site URLs and IDs.
+local function publisherFile(owner)
+    local client,id=account(owner,"newsblur")
+    if not id then return end
+    local ok,file=pcall(store.location,"newsblur",id)
+    if ok then return file..".publishers",client end
+end
+
+function Offline.publisherTree(owner)
+    local file=publisherFile(owner)
+    local saved=file and store.read(file)
+    return saved and saved.tree
+end
+
+function Offline.savePublishers(owner,client,roots)
+    local file,current=publisherFile(owner)
+    if not file or client~=current or G_reader_settings:readSetting(setting)==false then return end
+    local function copy(nodes)
+        local result={}
+        for i,node in ipairs(nodes) do
+            result[i]={id=node.id,title=node.title,site=node.site,folder=node.folder,children=node.children and copy(node.children)}
+        end
+        return result
+    end
+    store.write(file,{tree=copy(roots),stories={}})
+end
+
+local function update(owner,force)
+    local view=owner.active
+    if not view or UI:getTopmostVisibleWidget()~=view or view.options then return end
+    local now=os.time()
+    if view.applyLengths and view:applyLengths() then
+        view:invalidate()
+        return
+    end
+    if not force and now-(owner.lastProgressPaint or 0)<3 then return end
+    owner.lastProgressPaint=now
+    UI:setDirty(view,"ui",require("ui/geometry"):new{x=0,y=0,w=math.ceil(view.dimen.w*.32),h=math.ceil(80*view.scale)})
+end
+
+local function record(owner,service,snapshot)
+    owner.offlineStats=owner.offlineStats or {}
+    local stats={count=snapshot and #snapshot.stories or 0,updated=snapshot and snapshot.updated}
+    owner.offlineStats[service]=stats
+end
+
+function Offline.status(owner)
+    local count,active,running,errors,stage=0,0,0,0,nil
+    for service in pairs(names) do
+        local ticket=owner.downloads and owner.downloads[service]
+        local stats=owner.offlineStats and owner.offlineStats[service]
+        if ticket then
+            active=active+ticket.count
+            running=running+1
+            stage=ticket.phase
+        elseif owner.offlineErrors and owner.offlineErrors[service] then errors=errors+1 end
+        if stats and not ticket then count=count+stats.count end
+    end
+    if running>0 then
+        return (running==1 and stage or "Syncing").." · "..active
+    end
+    if errors>0 then return "Retry sync" end
+    if owner.scheduledSync and G_reader_settings:readSetting(setting)~=false then return "Checking…" end
+    if Network.isConnected and not Network:isConnected() then return "Offline · "..count end
+    if count==0 and G_reader_settings:readSetting(setting)==false then return "Auto off" end
+    return count.." saved"
+end
+
+-- Share lengths across folders and sessions without retaining whole articles
+-- in the list cache. A sync can finish while the list is still on screen.
+function Offline.rememberLength(client,item)
+    local words=tonumber(item.word_count)
+    if not words or words<=0 then return end
+    local cache=client._readingRoom
+    if not cache or cache.token~=client.oauth_token then return end
+    cache.words=cache.words or {}
+    cache.words[tostring(item.id)]=words
+end
+
 local function load(owner,service)
-    local _,id=account(owner,service)
+    local client,id=account(owner,service)
     if not id then return end
     local file=store.location(service,id)
-    return store.read(file),file
+    local snapshot=store.read(file)
+    record(owner,service,snapshot)
+    if snapshot and service=="instapaper" then
+        for _,item in ipairs(snapshot.stories) do Offline.rememberLength(client,item) end
+    end
+    return snapshot,file
 end
 
 function Offline.linked(owner,id,url)
@@ -66,8 +151,9 @@ end
 
 local function bookmarkMetadata(item,b)
     item.starred=b.starred
+    item.timestamp=tonumber(b.pubtime) and tonumber(b.pubtime)>0 and tonumber(b.pubtime) or tonumber(b.time) or item.timestamp
     item.progress,item.progress_timestamp=tonumber(b.progress),tonumber(b.progress_timestamp)
-    item.word_count=tonumber(b.word_count) or item.word_count
+    if (tonumber(b.word_count) or 0)>0 then item.word_count=tonumber(b.word_count) end
     item.author=b.author or item.author
 end
 
@@ -80,7 +166,7 @@ function Offline.remove(owner,bookmark)
     for index,item in ipairs(snapshot.stories) do
         if item.id==id then
             table.remove(snapshot.stories,index)
-            if store.write(file,snapshot) then store.discard(file,id) end
+            if store.write(file,snapshot) then store.discard(file,id);record(owner,"instapaper",snapshot) end
             return
         end
     end
@@ -161,12 +247,17 @@ local function start(owner,service,auto,force)
     end
     local file=store.location(service,id)
     local old=store.read(file) or {stories={}}
+    record(owner,service,old)
+    if service=="instapaper" then
+        for _,item in ipairs(old.stories) do Offline.rememberLength(client,item) end
+    end
     local started=os.time()
     if auto and not force and old.updated and started-old.updated<Offline.interval then return end
     local news=service=="newsblur"
     local api=news and client or setmetatable({settings={saveSetting=function()end,flush=function()end}},{__index=client})
-    local ticket={removed={},count=0,auto=auto}
+    local ticket={removed={},count=0,auto=auto,phase="Checking"}
     jobs[service]=ticket
+    update(owner,true)
     local existing,seen,ordered={},{},{}
     for _,item in ipairs(old.stories) do existing[item.id]=item end
     local function active()
@@ -180,6 +271,8 @@ local function start(owner,service,auto,force)
         jobs[service]=nil
         owner.offlineErrors=owner.offlineErrors or {}
         owner.offlineErrors[service]=reason
+        update(owner,true)
+        if not news and owner.active and owner.active.measurePage then owner.active:measurePage() end
         if not auto then notice(reason or ticket.count.." saved for offline reading.") end
     end
     local skipped=0
@@ -201,6 +294,8 @@ local function start(owner,service,auto,force)
             stop("Can’t save downloads. Check free space.")
             return false
         end
+        record(owner,service,{stories=stories,updated=complete and started or nil})
+        update(owner)
         if complete then
             store.prune(file,stories)
             if news then
@@ -228,6 +323,9 @@ local function start(owner,service,auto,force)
     end
     local function pictures(items,index,done)
         if not items[index] then return done() end
+        ticket.phase="Images"
+        ticket.details="images · "..index.."–"..math.min(index+2,#items).." of "..#items.." in batch"
+        update(owner)
         local last=math.min(index+2,#items)
         if not active() then return end
         if Network.isConnected and not Network:isConnected() then return stop("Offline. Reconnect to finish.") end
@@ -262,6 +360,7 @@ local function start(owner,service,auto,force)
     local page
     local function process(batch)
         local todo,photos={},{}
+        ticket.phase,ticket.details="Saving",nil
         local added=0
         for _,b in ipairs(batch.items) do
             local key=b.bookmark_id or b.story_hash or b.story_id
@@ -293,6 +392,8 @@ local function start(owner,service,auto,force)
             end
         end
         if #batch.items>0 and added==0 then return stop("Repeated page. Previous downloads kept.") end
+        ticket.count=#ordered-#todo-skipped
+        update(owner)
         local index=1
         local function chunk()
             if index>#todo then
@@ -326,6 +427,7 @@ local function start(owner,service,auto,force)
                         end
                         item.story_content=nil
                         existing[item.id]=item
+                        if not news then Offline.rememberLength(client,item) end
                     end
                 end
                 index=last+1
@@ -344,9 +446,13 @@ local function start(owner,service,auto,force)
 end
 
 function Offline.auto(owner,force)
-    if G_reader_settings:readSetting(setting)==false then return end
-    if Network.isConnected and not Network:isConnected() then return end
-    for _,service in ipairs({"newsblur","instapaper"}) do start(owner,service,true,force) end
+    local enabled=G_reader_settings:readSetting(setting)~=false
+    local connected=not Network.isConnected or Network:isConnected()
+    for _,service in ipairs({"newsblur","instapaper"}) do
+        if enabled and connected then start(owner,service,true,force)
+        elseif not (owner.offlineStats and owner.offlineStats[service]) then Offline.snapshot(owner,service) end
+    end
+    update(owner,true)
 end
 
 function Offline.download(owner,service)
@@ -398,13 +504,17 @@ function Offline.menu(owner)
     for _,service in ipairs({"newsblur","instapaper"}) do
         local snapshot=load(owner,service)
         if snapshot and #snapshot.stories>0 then
-            rows[#rows+1]={names[service].." · "..#snapshot.stories.." saved",function() Offline.list(owner,service,1) end}
+            local stamp=snapshot.updated and (" · "..os.date("%d %b %H:%M",snapshot.updated)) or " · Partial"
+            rows[#rows+1]={names[service].." · "..#snapshot.stories.." saved"..stamp,function() Offline.list(owner,service,1) end}
         end
         local busy=owner.downloads and owner.downloads[service]
         local error=owner.offlineErrors and owner.offlineErrors[service]
-        local label=busy and ("Syncing "..names[service].." · "..busy.count) or
+        local label=busy and (names[service].." · "..busy.count.." saved · "..(busy.details or busy.phase)) or
             (error and "Retry " or "Download ")..names[service].." unread"
-        rows[#rows+1]={label,function() Offline.download(owner,service) end}
+        rows[#rows+1]={label,function()
+            if busy then return Offline.menu(owner) end
+            Offline.download(owner,service)
+        end}
     end
     local queue=require("readingroom_queue")
     local count=#queue.pending(owner,"instapaper")+#queue.pending(owner,"newsblur")
@@ -435,8 +545,11 @@ function Offline.menu(owner)
                 if id then
                     local file=store.location(service,id)
                     store.remove(file)
+                    record(owner,service,nil)
+                    if owner.offlineErrors then owner.offlineErrors[service]=nil end
                     if service=="newsblur" then
                         store.remove(file..".positions")
+                        store.remove(file..".publishers")
                         store.remove(file..".links")
                     end
                     pcall(require("readingroom_cache").clear,service,id)

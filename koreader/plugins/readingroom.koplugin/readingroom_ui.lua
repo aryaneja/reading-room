@@ -36,11 +36,26 @@ end
 
 function View:onShowingReader() self:close() end
 function View:onSetDimensions() self:close() end
+function View:toggleOptions()
+    self.options=not self.options
+    self.controls,self.dragLight=nil,nil
+    self:invalidate()
+end
+
+function View:paint(bb)
+    self:draw(bb)
+    if self.options then
+        local text=View.painter(bb,self.scale,self.wraps,self.owner.path)
+        require("readingroom_display").panel(self,bb,text,self.owner)
+    end
+end
+
 function View:onGesture(gesture)
     local pos = gesture.pos
     if not pos then return true end
     local x,y = pos.x/self.scale,pos.y/self.scale
     self.owner:attempt(function()
+        if self.options then return require("readingroom_display").gesture(self,gesture,x,y) end
         if gesture.ges=="swipe" then
             if not self.page then return end
             local dir = gesture.direction
@@ -58,8 +73,8 @@ function View:onGesture(gesture)
     return true
 end
 
-function View:hit(x,y,w,h,fn,holdable)
-    table.insert(self.hits,{x=x,y=y,right=x+w,bottom=y+h,fn=fn,holdable=holdable})
+function View:hit(x,y,w,h,fn,holdable,hint)
+    table.insert(self.hits,{x=x,y=y,right=x+w,bottom=y+h,fn=fn,holdable=holdable,hint=hint})
 end
 
 -- Use actual device font metrics and wrap at word boundaries. TextWidget
@@ -125,28 +140,43 @@ function View:header(bb)
     local text,rect,icon=View.painter(bb,self.scale,self.wraps,self.owner.path)
     local w=self.w
     self.hits={}
+    self.siteIcon=icon
+    self.siteQueue={}
     rect(0,0,w,self.h,white)
     rect(0,78,w,2,black)
     icon("appbar.menu",54,39,42)
-    self:hit(0,0,112,78,function() self.owner:menu(self) end)
-    local function tab(id,title,center,size)
+    self:hit(0,0,100,78,function() self.owner:menu(self) end,false,"Menu")
+    local offline=require("readingroom_offline")
+    icon("download",135,39,34)
+    text(offline.status(self.owner),"cfont",20,164,39,w*.32-173,nil,gray)
+    self:hit(100,0,w*.32-100,78,function() offline.menu(self.owner) end,false,"Offline reading")
+    local function tab(id,title,center)
         local active=self.section==id
-        local left=center-size/2
-        icon(nil,left+18,39,36,false,self.owner.path.."/"..id..".png")
-        text(title,active and "NotoSans-Bold.ttf" or "NotoSans-Regular.ttf",
-            27,left+50,38,size-28,nil,active and black or gray)
-        if active then rect(left-6,73,size+12,6,black) end
-        self:hit(center-150,0,300,78,function()
+        icon(nil,center,38,42,false,self.owner.path.."/"..id..".png")
+        if active then rect(center-44,73,88,6,black) end
+        self:hit(center-w*.08,0,w*.16,78,function()
             if not active then self.owner:openSection(id,nil,self) end
-        end)
+        end,false,title)
     end
-    tab("newsblur","NewsBlur",w/2-150,186)
-    tab("instapaper","Instapaper",w/2+150,208)
+    tab("newsblur","NewsBlur",w*.40)
+    tab("instapaper","Instapaper",w*.58)
+    local listener=self.owner.ui.devicelistener
+    if require("device").hasFrontlight and require("device"):hasFrontlight() then
+        icon("sun",w-242,39,39)
+        self:hit(w-290,0,96,78,function() self:toggleOptions() end,false,"Display settings")
+    end
+    if listener and listener.onSetNightMode then
+        icon("moon",w-146,39,38)
+        self:hit(w-194,0,96,78,function()
+            listener:onSetNightMode(not G_reader_settings:readSetting("night_mode"))
+            self:invalidate()
+        end,false,"Toggle dark mode")
+    end
     icon(nil,w-54,39,39,false,self.owner.path.."/reload.svg")
-    self:hit(w-112,0,112,78,function()
+    self:hit(w-98,0,98,78,function()
         self:refresh()
         self.owner:scheduleDownloads(true)
-    end)
+    end,false,"Refresh")
     return text,rect,icon
 end
 
@@ -172,6 +202,20 @@ function View.connected(callback)
     return net:runWhenConnected(callback)
 end
 
+function View.age(timestamp,now)
+    local time=tonumber(timestamp)
+    if not time or time<=0 then return "" end
+    if time>100000000000 then time=time/1000 end
+    now=now or os.time()
+    if time>now+86400 then return "" end
+    local age=now-time
+    if age<60 then return "Now" end
+    if age<3600 then return math.floor(age/60).."m ago" end
+    if age<86400 then return math.floor(age/3600).."h ago" end
+    if age<604800 then return math.floor(age/86400).."d ago" end
+    return os.date(os.date("%Y",time)==os.date("%Y",now) and "%d %b" or "%d %b %y",math.floor(time))
+end
+
 function View:headline(text,rect,row,index,source,title,story,unread)
     local col=self.split
     local x,area=col+22,self.w-col-46
@@ -182,14 +226,20 @@ function View:headline(text,rect,row,index,source,title,story,unread)
         local percent=math.min(100,math.floor(100*story._roomPosition+.5)).."%"
         stamp=stamp~="" and (percent.." · "..stamp) or percent
     end
-    local meta=story.bookmark and 172 or 110
+    local age=View.age(story.timestamp)
+    local meta=stamp~="" and math.max(70,#stamp*10) or 0
+    local ageWidth=age~="" and 103 or 0
     local y=top+height*.20
     if story.download then
         rect(x,y+5,12,2,gray)
         rect(x+5,y-8,2,10,gray)
         rect(x+3,y-2,6,3,gray)
     elseif unread then rect(x,y-5,10,10,black) end
-    text(source,"cfont",20,x+((unread or story.download) and 19 or 0),y,area-meta-21,nil,gray)
+    local offset=(unread or story.download) and 19 or 0
+    require("readingroom_sites").paint(self,text,rect,x+offset,y,story,source)
+    offset=offset+33
+    text(source,"cfont",20,x+offset,y,area-meta-ageWidth-offset-10,nil,gray)
+    if age~="" then text(age,"cfont",19,self.w-24-meta-(meta>0 and 16 or 0),y,94,"right",gray) end
     if stamp~="" then text(stamp,"cfont",19,self.w-24,y,meta,"right",gray) end
     local read=unread==false
     text(title,read and "NotoSans-Regular.ttf" or "NotoSans-Bold.ttf",

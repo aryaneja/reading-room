@@ -72,12 +72,13 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   assert.equal(tap(w-90,200),'article')
   assert(hasPicture && !content.includes('Breakfast at the border'))
   assert(icons.includes('./icons/article.svg'))
-  assert(icons.includes('./icons/mail.svg'))
-  assert(icons.includes('./instapaper.png'))
-  tap(.61*w,h-46)
-  assert(icons.includes('./icons/mail.fill.svg'))
-  tap(.61*w,h-46)
-  assert(icons.includes('./icons/mail.svg'))
+  assert(icons.includes('./icons/more.svg') && !icons.includes('./instapaper.png'))
+  tap(.65*w,h-37)
+  assert.deepEqual(menu,['Mark as unread','Save to Instapaper'])
+  choose(1)
+  tap(.65*w,h-37)
+  assert.equal(menu[0],'Mark as read')
+  choose(1)
   assert.equal(icons.filter(icon=>icon.endsWith('/chevron.left.svg')).length,1)
   assert(!icons.some(icon=>/picture|contents|chevron\.right/.test(icon)))
   assert.equal(tap(.215*w,h-46),'full')
@@ -87,7 +88,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   send('swipe',500,300,'west')
   assert.equal(page,2)
   const originalLayouts=layouts
-  const start=Math.max(44,w*.315-450)+174,span=698/3,firstRow=h-400
+  const start=Math.max(44,w*.35-450)+174,span=698/3,firstRow=h-382
   const popup=()=>tap(w*.315,h-46)
   popup()
   assert(labels.includes('Typeface') && labels.includes('Bold') && labels.includes('2 / 3'))
@@ -119,7 +120,9 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   assert(!labels.includes('Typeface'))
   assert.equal(layouts,originalLayouts+4)
   assert.equal(page,2)
-  tap(w*.50,h-46)
+  tap(w*.50,h-37)
+  assert(menu.includes("Beginning"))
+  send("back")
   assert.equal(page,2)
   tap(w*.20,50)
   assert.equal(page,1)
@@ -499,10 +502,11 @@ console.log('Passed offline fallback, reconnect, automatic images and retry')
   tap(540,350)
   choose('Open in browser')
   assert.equal(browserUrl,link)
-  tap(695,1280)
+  tap(650,1290)
+  choose('Save to Instapaper')
   assert.equal(notes.at(-1),'Saved to Instapaper.')
-  tap(695,1280)
-  assert.equal(notes.at(-1),'Already saved to Instapaper.')
+  tap(650,1290)
+  choose('Saved to Instapaper')
   link='https://rail.example/timetable'
   assert(html.includes('href="'+link+'"'))
   tap(540,350)
@@ -718,18 +722,21 @@ function plugin:apiAddBookmark(params)
     assert(params.url==reader.link)
     return calls==2
 end
-dispatch(nil,"tap",695,1280)
+dispatch(nil,"tap",650,1290)
+dispatch(nil,"choose",2)
 assert(not reader.saved and calls==1)
-dispatch(nil,"tap",695,1280)
+dispatch(nil,"tap",650,1290)
+dispatch(nil,"choose",2)
 assert(reader.saved and calls==2)
-dispatch(nil,"tap",695,1280)
+dispatch(nil,"tap",650,1290)
+dispatch(nil,"choose",2)
 assert(calls==2 and ui:getTopmostVisibleWidget()==reader and reader.box==box and box.page_number==2)
 m.device.hasNaturalLight=function() return false end
 assert(#require("readingroom_device").lights()==1)
 m.device.hasFrontlight=function() return false end
 assert(#require("readingroom_device").lights()==0)
 `, 'reader-controls')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice(){},layout:()=>3})
-console.log('Passed light controls, dark mode, page retention, one-tap save and retry')
+console.log('Passed light controls, dark mode, page retention, action menu save and retry')
 
 // Rich article content uses the same renderer for feeds, full text, saved
 // articles and linked pages. All video IDs and URLs below are fixtures.
@@ -1067,7 +1074,7 @@ reader:close()
 news.state.stories[1]._roomPosition=nil
 news:article(1)
 assert(top().box.page_number==3)
-dispatch(nil,"tap",450,1290)
+dispatch(nil,"tap",500,1290)
 assert(top().buttons and #top().buttons>=3)
 `, 'immersive reading, layout, zoom, notes and resume')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{zoom:path=>assert(path.endsWith('rail.svg'))}})
 console.log('Passed immersive reading, layout, zoom, notes and resume')
@@ -1165,3 +1172,73 @@ saved:select("unread")
 assert(saved.state.id=="unread" and saved.state.total>5)
 `, 'Instapaper library, sort, progress, short reads, full-text search and shuffle')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{}})
 console.log('Passed Instapaper library, sort, progress, short reads, full-text search and shuffle')
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local ui,net=m["ui/uimanager"],m["ui/network/manager"]
+local news=ui:getTopmostVisibleWidget()
+local owner=news.owner
+local offline=require("readingroom_offline")
+local view=require("readingroom_ui")
+local now=1700000000
+assert(view.age(now-120,now)=="2m ago" and view.age((now-3600)*1000.0,now)=="1h ago")
+assert(view.age(0,now)=="" and view.age(nil,now)=="")
+local icon=require("readingroom_sites")
+assert(not icon.image("<html>404</html>"))
+local png=string.char(137).."PNG"..string.char(13,10,26,10,0,0,0,13).."IHDR"..string.char(0,0,0,16,0,0,0,16)..string.rep("X",10)
+local ico=string.char(0,0,1,0,1,0,16,16,0,0,1,0,32,0,#png,0,0,0,22,0,0,0)..png
+assert(icon.image(ico)==png and not icon.image(ico:sub(1,-2)))
+dispatch(nil,"paint")
+dispatch(nil,"tap",854,39)
+assert(G_reader_settings.night_mode)
+dispatch(nil,"tap",758,39)
+assert(news.options and #news.controls==8)
+dispatch(nil,"tap",news.controls[2].x+10,news.controls[2].y+30)
+assert(m.device:getPowerDevice():frontlightIntensity()==19)
+dispatch(nil,"back")
+local plugin=owner.ui.instapaper
+local original=plugin.apiListBookmarks
+function plugin:apiListBookmarks(...)
+    local ok,items,n,total=original(self,...)
+    for _,b in ipairs(items) do b.word_count=nil end
+    return ok,items,n,total
+end
+offline.auto(owner,true)
+local snapshot=offline.snapshot(owner,"newsblur")
+local total=#snapshot.stories+#offline.snapshot(owner,"instapaper").stories
+assert(offline.status(owner)==total.." saved")
+snapshot.tree=nil
+for _,item in ipairs(snapshot.stories) do item.source="bad.example" end
+news.client._roomState=nil
+owner.offlineStats=nil
+net.isConnected=function()return false end
+local cold=owner:openSection("newsblur",nil,news)
+offline.auto(owner)
+assert(offline.status(owner)=="Offline · "..total)
+assert(cold.state.feeds["1"].title=="The City Desk")
+net.isConnected=function()return true end
+function plugin:apiGetArticleHtml()error("Extra parse")end
+local saved=owner:openSection("instapaper","unread",cold)
+assert(view.minutes(saved.state.stories[1])~="" and not saved.state.downloaded)
+-- Without a supplied count or saved body, measure visible stories without opening them.
+local first=saved.state.stories[1]
+local id=tostring(first.bookmark.bookmark_id)
+saved.cache.words[id]=nil
+first.bookmark.word_count=nil
+m.readingroom_store.discard("instapapersample",id)
+local parsed=0
+function plugin:apiGetArticleHtml(b)
+    parsed=parsed+1
+    return "<body>"..string.rep("word ",221).."</body>"
+end
+local tick
+function ui:scheduleIn(_,fn)tick=fn end
+saved:measurePage()
+tick()
+assert(parsed==1 and view.minutes(first)=="2 min" and ui:getTopmostVisibleWidget()==saved)
+owner.downloads={newsblur={phase="Saving",count=5}}
+assert(offline.status(owner)=="Saving · 5")
+`, 'List metadata, home lighting and restart')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5})
+console.log('Passed list metadata, home lighting and restart')

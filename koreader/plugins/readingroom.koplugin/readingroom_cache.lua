@@ -48,7 +48,7 @@ function Cache.trim(cache,clear)
     local limit=clear and 0 or (tonumber(G_reader_settings:readSetting("readingroom_image_mb")) or 128)*1024*1024
     local entries,total={},0
     for name in lfs.dir(cache.dir) do
-        if name:match("^%x+$") then
+        if name:match("^%x+$") or name:match("^%x+%.png$") then
             local path=cache.dir.."/"..name
             local stat=lfs.attributes(path)
             if stat then

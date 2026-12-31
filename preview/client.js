@@ -49,7 +49,7 @@ const hints={
   'chevron.left':'Back to stories',article:'Show full text for this publication',
   'article.fill':'Use the feed for this publication',text:'Reading settings',
   'chevron.first':'Previous story','chevron.last':'Next story',
-  mail:'Mark unread','mail.fill':'Mark read',check:'Saved to Instapaper',
+  more:'Article actions',check:'Saved to Instapaper',
   'star.empty':'Star article','star.full':'Starred',archive:'Archive article',delete:'Delete article…'
 }
 let controls=[], labels=[], paintingPage=false

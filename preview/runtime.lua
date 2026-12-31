@@ -145,6 +145,7 @@ mod.rssreader_html_resources={
             {url="https://i.ytimg.com/vi/TrainDemo01/hqdefault.jpg",relative_src="rail.svg"}}}
     end,cleanupAssets=noop,
 }
+mod["ffi/sha2"]={} -- No filesystem cache or site requests in the preview.
 mod["libs/libkoreader-lfs"]={attributes=function()return "file"end}
 G_reader_settings={
     readSetting=function(t,k)
