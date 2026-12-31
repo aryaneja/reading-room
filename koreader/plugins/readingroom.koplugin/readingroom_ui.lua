@@ -22,7 +22,7 @@ function View:init()
     self.start = self.section=="instapaper" and 80 or 148
     self.body = self.h-self.start-72
     self.sourceSize = math.max(4,math.floor(self.body/64))
-    self.pageSize = math.max(3,math.floor(self.body/122))
+    self.pageSize = math.max(3,math.floor(self.body/108))
     self.hits,self.wraps={},{}
 end
 
@@ -72,6 +72,8 @@ function View.painter(bb,scale,wraps,path)
     local dpi = Screen:scaleBySize(100)/100
     local function text(value,font,size,x,y,width,align,color,wrap)
         value = clean(value)
+        if font=="tfont" then font="NotoSerif-Bold.ttf"
+        elseif font=="cfont" then font="NotoSerif-Regular.ttf" end
         local face = Font:getFace(font,math.max(1,round(size*scale/dpi)))
         local function measure(str)
             local label=Text:new{text=str,face=face,padding=0}
@@ -119,18 +121,6 @@ function View.painter(bb,scale,wraps,path)
     return text,rect,icon
 end
 
-local function age(timestamp)
-    local time=tonumber(timestamp)
-    if not time then return "" end
-    if time>100000000000 then time=math.floor(time/1000) end
-    local elapsed=os.time()-time
-    if elapsed<60 then return "Now" end
-    if elapsed<3600 then return math.floor(elapsed/60).."m" end
-    if elapsed<86400 then return math.floor(elapsed/3600).."h" end
-    return os.date("%d %b",time)
-end
-
-
 function View:header(bb)
     local text,rect,icon=View.painter(bb,self.scale,self.wraps,self.owner.path)
     local w=self.w
@@ -157,22 +147,41 @@ function View:header(bb)
     return text,rect,icon
 end
 
--- Both services use the same baseline grid and touch areas. A nil unread
--- flag denotes a saved article, where reading progress replaces read status.
-function View:headline(text,rect,row,index,source,stamp,title,snippet,unread)
+-- Compute once per text version. Never estimate from the list description.
+function View.minutes(story,body)
+    local count=tonumber(story.word_count or (story.bookmark and story.bookmark.word_count))
+    local raw=body or story._roomFull or story.story_content or story.content
+    if count and count<=0 then count=nil end
+    if not count and type(raw)=="string" and story._countBytes~=#raw then
+        local plain=raw:gsub("<[^>]*>"," "):gsub("&%w+;"," ")
+        local _,words=plain:gsub("%S+","")
+        story._countBytes,story._words=#raw,words
+    end
+    count=count or story._words
+    return count and count>0 and (math.ceil(count/220).." min") or ""
+end
+
+function View.connected(callback)
+    local net=require("ui/network/manager")
+    if net.turnOnWifiAndWaitForConnection and not net:isConnected() then
+        return net:turnOnWifiAndWaitForConnection(callback)
+    end
+    return net:runWhenConnected(callback)
+end
+
+function View:headline(text,rect,row,index,source,title,story,unread)
     local col=self.split
     local x,area=col+22,self.w-col-46
     local height=self.body/self.pageSize
     local top=self.start+(row-1)*height
-    local stampWidth=unread==nil and 165 or 112
-    if unread then rect(x,top+height*.15-5,10,10,black) end
-    text(source,"tfont",18,x+(unread and 19 or 0),top+height*.15,area-stampWidth-23,nil,gray)
-    text(stamp,"cfont",18,self.w-24,top+height*.15,stampWidth,"right",gray)
+    local stamp=View.minutes(story)
+    local y=top+height*.20
+    if unread then rect(x,y-5,10,10,black) end
+    text(source,"cfont",20,x+(unread and 19 or 0),y,area-131,nil,gray)
+    if stamp~="" then text(stamp,"cfont",19,self.w-24,y,110,"right",gray) end
     local read=unread==false
-    local summary=snippet and snippet~=""
     text(title,read and "NotoSerif-Regular.ttf" or "NotoSerif-Bold.ttf",
-        24,x,top+height*(summary and .50 or .58),area,nil,read and gray or black,true)
-    if summary then text(snippet,"cfont",19,x,top+height*.855,area,nil,gray) end
+        24,x,top+height*.62,area,nil,read and gray or black,true)
     if row<self.pageSize then rect(x,top+height-1,area,1,light) end
     self:hit(col,top,self.w-col,height,function(held) self:article(index,held) end,true)
 end
@@ -202,5 +211,4 @@ function View:footer(text,rect,icon,leftPage,sourcePages,rightPage,more)
     end
 end
 
-View.age=age
 return View

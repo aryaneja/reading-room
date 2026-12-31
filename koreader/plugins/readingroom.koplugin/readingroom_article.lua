@@ -31,13 +31,14 @@ local css=[[
 body { margin:0; padding:0; text-align:left; color:#111; }
 h1 { font-size:1.46em; line-height:1.13; margin:.24em 0 .4em; }
 h2,h3,h4,h5,h6 { font-size:1.12em; line-height:1.24; margin:.9em 0 .3em; }
-.source { font:bold .77em sans-serif; color:#222; }
-.byline { font: .72em sans-serif; color:#444; padding-bottom:.85em; margin-bottom:1.1em; border-bottom:1px solid #888; }
+.source { font:bold .77em serif; color:#222; }
+.byline { font: .72em serif; color:#444; padding-bottom:.85em; margin-bottom:1.1em; border-bottom:1px solid #888; }
 p { margin:0 0 .72em; }
+a { color:#111; text-decoration:underline; }
 blockquote { margin:.8em 0 .9em .25em; padding-left:.85em; border-left:3px solid #777; font-style:italic; }
 figure { margin:.65em 0; }
 img { display:block; margin:.6em auto; max-width:100%; height:auto; }
-figcaption,small { font:.8em sans-serif; color:#444; }
+figcaption,small { font:.8em serif; color:#444; }
 pre,code { white-space:pre-wrap; font-size:.88em; }
 ul,ol { margin:.5em 0 .8em 1.3em; padding:0; }
 li { margin-bottom:.34em; }
@@ -63,6 +64,7 @@ function Reader:init()
     for i,item in ipairs(families) do
         if item.name==selected then self.family=i end
     end
+    self.depth=self.browser.depth
     self.files,self.roots={},{}
     self.base=Assets.ensureBaseDirectory()
     self.spacing=G_reader_settings:readSetting(spacingSetting)
@@ -89,7 +91,7 @@ function Reader:init()
     if t then byline=byline..(byline~="" and " &nbsp;·&nbsp; " or "")..os.date("%d %B %Y",t) end
     self.header='<div class="source">'..escape(self.publisher)..'</div><h1>'..
         escape(self.story.story_title or self.story.title or "Untitled")..'</h1><div class="byline">'..
-        (byline~="" and byline or (self.browser.section=="instapaper" and "Instapaper" or "NewsBlur"))..'</div>'
+        (byline~="" and byline or (self.browser.section=="instapaper" and "Instapaper" or self.browser.section=="newsblur" and "NewsBlur" or ""))..'</div>'
 end
 
 function Reader:layout(mode,font)
@@ -217,7 +219,7 @@ function Reader:fullText(automatic)
         end
         fetch()
     else
-        Network:runWhenConnected(fetch)
+        require("readingroom_ui").connected(fetch)
     end
 end
 
@@ -228,7 +230,7 @@ function Reader:showMode(mode)
 end
 
 function Reader:loadImages()
-    if self.closed or self.downloading then return end
+    if self.closed or self.downloading or self.browser.section=="offline" then return end
     local mode=self.mode
     local part=self.parts[mode]
     if part.loaded==part.count then return end
@@ -381,17 +383,26 @@ function Reader:drawOptions(bb,text)
 end
 
 -- The footer is the only chrome. Positions also define the touch targets.
-local newsBar={back=.07,mode=.21,type=.35,page=.50,prev=.74,next=.925}
+local newsBar={back=.07,mode=.21,type=.35,page=.48,unread=.61,prev=.76,next=.925}
+local linkBar={back=.07,type=.35,page=.50,save=.925}
 local savedBar={back=.07,star=.21,type=.35,page=.50,delete=.74,archive=.925}
 
 function Reader:barTap(action)
-    if action=="back" then return self:close() end
+    if action=="back" then
+        self:close()
+        if self.browser.back then self.browser.back() end
+        return
+    end
     if self.busy then return end
     if action=="type" then self:toggleOptions()
     elseif action=="mode" then self:toggleMode()
     elseif action=="star" then self.browser:star(self.story,self)
     elseif action=="delete" or action=="archive" then
         self.browser:manage(self.story,action,self)
+    elseif action=="save" then require("readingroom_links").menu(self,self.link,true)
+    elseif action=="unread" then
+        self.browser:setUnread(self.story,not self.story._roomUnread)
+        UI:setDirty(self,"ui")
     elseif action=="prev" then self.browser:adjacent(self,-1)
     elseif action=="next" then self.browser:adjacent(self,1) end
 end
@@ -422,7 +433,14 @@ function Reader:onGesture(g)
         elseif g.ges=="swipe" then
             if g.direction=="west" or g.direction=="north" then self:turn(1)
             elseif g.direction=="east" or g.direction=="south" then self:turn(-1) end
+        elseif g.ges=="hold" and self.browser.section=="newsblur" and self.link then
+            require("readingroom_links").menu(self,self.link,true)
         elseif g.ges=="tap" then
+            local part=self.parts[self.mode]
+            if part.links and self.box.getLinkByPosition then
+                local ok,hit=pcall(self.box.getLinkByPosition,self.box,{x=g.pos.x-self.margin,y=g.pos.y-self.top})
+                if ok and hit and hit.uri then return require("readingroom_links").menu(self,hit.uri) end
+            end
             self:turn(x<self.w*.36 and -1 or 1)
         end
     end)
@@ -441,10 +459,13 @@ function Reader:draw(bb)
     icon("chevron.left",w*bar.back,cy,43)
     if bar.mode then
         local s=self.browser.state
+        icon(self.story._roomUnread and "mail.fill" or "mail",w*bar.unread,cy,40)
         icon("chevron.first",w*bar.prev,cy,41,self.index<=1 or self.busy~=nil)
         icon("chevron.last",w*bar.next,cy,41,(self.index>=#s.stories and not s.more) or self.busy~=nil)
         icon(self.mode=="full" and "article.fill" or "article",w*bar.mode,cy,42)
         if self.request then icon("more",w*bar.mode,cy+31,23) end
+    elseif bar.save then
+        icon("save",w*bar.save,cy,40)
     else
         icon(tonumber(self.story.bookmark.starred)==1 and "star.full" or "star.empty",w*bar.star,cy,41)
         icon("delete",w*bar.delete,cy,41,self.busy~=nil)
@@ -467,7 +488,7 @@ end
 
 function Reader.open(browser,story,publisher,painter,index,previous)
     local view=Reader:new{index=index,browser=browser,story=story,publisher=publisher,painter=painter}
-    view.bar=browser.section=="instapaper" and savedBar or newsBar
+    view.bar=browser.section=="instapaper" and savedBar or browser.section=="newsblur" and newsBar or linkBar
     local cached=view.preferFull and story._roomFull and view:layout("full",view.font)
     if not cached and not view:layout("feed",view.font) then return false end
     if previous then previous:close() end

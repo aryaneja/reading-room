@@ -1,0 +1,30 @@
+local Device=require("device")
+local DeviceDefaults={}
+
+-- Use files exposed by the Kindle itself. Do not alter Amazon's sleep handler.
+function DeviceDefaults.configure()
+    if not Device.isKindle or not Device:isKindle() then return end
+    local settings=G_reader_settings
+    if settings:readSetting("readingroom_sleep_checked") then return end
+    local mode=settings:readSetting("screensaver_type")
+    if (mode and mode~="disable") or settings:readSetting("screensaver_message") or settings:readSetting("screensaver_dir")
+        or settings:readSetting("screensaver_show_message")==false then return end
+    local lfs=require("libs/libkoreader-lfs")
+    for _,dir in ipairs({"/usr/share/blanket/screensaver","/usr/share/blanket/screensavers","/opt/amazon/screen_saver"}) do
+        if lfs.attributes(dir,"mode")=="directory" then
+            local ok,found=pcall(function()
+                for file in lfs.dir(dir) do
+                    if file:lower():match("%.png$") or file:lower():match("%.jpe?g$") then return true end
+                end
+            end)
+            if ok and found then
+                settings:saveSetting("screensaver_dir",dir)
+                settings:saveSetting("screensaver_type","random_image")
+                settings:saveSetting("screensaver_show_message",false)
+                settings:saveSetting("readingroom_sleep_checked",true)
+                return
+            end
+        end
+    end
+end
+return DeviceDefaults

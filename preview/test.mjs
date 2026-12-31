@@ -38,6 +38,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   const publisher=i=>tap(60,148+row*(i+.5))
   assert.equal(send('paint'),'news')
   assert(labels.includes('The return of the night train'))
+  assert(labels.includes('1 min') && !labels.some(t=>t.includes('departure board') || t==='Leah West'))
   assert(icons.includes('./reload.svg') && icons.includes('./icons/appbar.menu.svg'))
   assert(!labels.includes('Home') && !labels.includes('Refresh') && !labels.includes('Hold a headline for options'))
   tap(w-48,40)
@@ -63,14 +64,19 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   publisher(4)
   tap(w-90,200)
   tap(.07*w,h-46)
-  assert(labels.filter(l=>l==='Weekend Review').length===1)
-  tap(col-25,112)
   assert(labels.filter(l=>l==='Weekend Review').length===2)
+  tap(col-25,112)
+  assert(labels.filter(l=>l==='Weekend Review').length===3)
   tap(col-113,112)
   publisher(2)
   assert.equal(tap(w-90,200),'article')
   assert(hasPicture && !content.includes('Breakfast at the border'))
   assert(icons.includes('./icons/article.svg'))
+  assert(icons.includes('./icons/mail.svg'))
+  tap(.61*w,h-46)
+  assert(icons.includes('./icons/mail.fill.svg'))
+  tap(.61*w,h-46)
+  assert(icons.includes('./icons/mail.svg'))
   assert.equal(icons.filter(icon=>icon.endsWith('/chevron.left.svg')).length,1)
   assert(!icons.some(icon=>/picture|contents|chevron\.right/.test(icon)))
   assert.equal(tap(.215*w,h-46),'full')
@@ -136,7 +142,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   storyStep(-1)
   assert(content.includes('art of repairing'))
   assert.equal(tap(.07*w,h-46),'news')
-  assert(labels.includes(Math.ceil(14/Math.floor(body/122))+' / '+Math.ceil(15/Math.floor(body/122))))
+  assert(labels.includes(Math.ceil(14/Math.floor(body/108))+' / '+Math.ceil(15/Math.floor(body/108))))
   assert.equal(tap(45,45),'news')
   assert(menu[0].includes('art of repairing') && menu.includes('Back to Kindle'))
   assert(!menu.includes('History') && !menu.includes('Files'))
@@ -150,6 +156,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   collection(5)
   assert(labels.includes('In praise of a very slow walk'))
   collection(0)
+  assert(labels.includes('2 min') && !labels.some(t=>t.includes('A sleeper service')))
   assert.equal(tap(w-90,145),'saved')
   assert(hasPicture && content.includes('Breakfast at the border') && !content.includes('<title>'))
   assert(!['chevron.first','chevron.last','more'].some(name=>icons.includes('./icons/'+name+'.svg')))
@@ -206,7 +213,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   // the start of the next batch in NewsBlur's unread-only results.
   const fresh=boot(host,width,height)
   fresh('paint')
-  const rows=Math.floor(body/122)
+  const rows=Math.floor(body/108)
   for(let i=0;i<Math.floor(9/rows);i++)fresh('swipe',width*.8,height*.5,'west')
   fresh('tap',width*.8,(148+(9%rows+.5)*body/rows)*scale)
   assert(content.includes('very slow walk'))
@@ -385,10 +392,8 @@ assert(#queue==1)
 tap(70,1290)
 view=top()
 nextJob()
-assert(#queue==1)
-nextJob()
-nextJob()
-assert(top()==view and #queue==0 and #view.state.stories==2)
+assert(#queue==0 and lists==4)
+assert(top()==view and #view.state.stories==3)
 for _,s in ipairs(view.state.stories) do assert(s.bookmark.bookmark_id~=archived) end
 view:refresh()
 nextJob()
@@ -461,3 +466,98 @@ assert(dispatch(nil,"tap",215,1280)=="full")
 assert(reader.parts.full.loaded==1)
 `, 'offline-fallback')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>2})
 console.log('Passed offline fallback, reconnect, automatic images and retry')
+
+// Actions cross the Lua / browser boundary. These tests never contact a service.
+{
+  let menu,html,link,notes=[]
+  const app=boot({
+    measure:()=>30,text(){},rect(){},icon(){},page(){},linkAt:()=>link,
+    notice:t=>notes.push(t),dialog:(_,labels)=>menu=labels.split('\n'),
+    layout:body=>{ html=body; return 1 }
+  },1000,1330)
+  const tap=(x,y)=>app('tap',x,y)
+  const choose=label=>{
+    const i=menu.findIndex(s=>s.startsWith(label))
+    assert(i>=0,'Missing '+label+' in '+menu)
+    return app('choose',i+1)
+  }
+  app('paint')
+  app('article')
+  link='https://rail.example/timetable'
+  assert(html.includes('href="'+link+'"'))
+  tap(540,350)
+  assert.deepEqual(menu,['Read here','Save to Instapaper','Cancel'])
+  choose('Read here')
+  assert(html.includes('reaches the coast'))
+  tap(70,1280)
+  assert(html.includes('night train'))
+  tap(540,350)
+  choose('Save to Instapaper')
+  assert(notes.includes('Saved to Instapaper.'))
+  link=null
+  tap(70,1280)
+  const offline=()=>{tap(45,40);choose('Offline reading')}
+  for(const name of ['NewsBlur','Instapaper']){
+    offline()
+    choose('Download '+name)
+    assert(notes.at(-1).includes('saved for offline reading'))
+    offline()
+    choose(name+' ·')
+    choose('The return')
+    assert(html.includes('departure board'))
+    tap(70,1280)
+    choose('Back')
+    app('back')
+  }
+  offline()
+  choose('Clear downloads')
+  choose('Remove')
+  offline()
+  assert(!menu.some(row=>row.includes(' saved')))
+  console.log('Passed link reading, save, return and both offline libraries')
+}
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local ui=m["ui/uimanager"]
+local browser=ui:getTopmostVisibleWidget()
+local story=browser.state.stories[1]
+-- An unread tap arrives while the automatic read is in flight.
+local client=browser.client
+local calls={}
+function client:markStoryAsRead()
+    calls[#calls+1]="read"
+    browser:setUnread(story,true)
+    return true
+end
+function client:markStoryAsUnread() calls[#calls+1]="unread";return true end
+local count=browser.state.feeds["1"].count
+browser:setUnread(story,false)
+assert(table.concat(calls,",")=="read,unread" and story._roomUnread and browser.state.feeds["1"].count==count)
+local network=m['ui/network/manager']
+function network:isConnected()return false end
+function network:runWhenConnected()error("prompted") end
+function network:turnOnWifiAndWaitForConnection(cb)self.attempted=true;cb()end
+require('readingroom_ui').connected(function() network.ran=true end)
+assert(network.attempted and network.ran)
+local device=m.device
+function device:isKindle()return true end
+local lfs=m['libs/libkoreader-lfs']
+lfs.attributes=function()return "directory" end
+lfs.dir=function()local next="sleep.png";return function()local f=next;next=nil;return f end end
+local defaults=require('readingroom_device')
+G_reader_settings.screensaver_type="cover"
+defaults.configure()
+assert(G_reader_settings.screensaver_type=="cover")
+G_reader_settings.screensaver_type="disable"
+defaults.configure()
+assert(G_reader_settings.screensaver_type=="random_image" and G_reader_settings.screensaver_show_message==false)
+local images=require("readingroom_images")
+local safe=images.prepare('<a href="javascript:evil()">x</a><a href="file:///etc">y</a><a href="https://example.org/news">z</a>')
+assert(safe.links and not safe.html:find("javascript") and not safe.html:find("file:"))
+local ok,item=require('readingroom_links').extract('<nav>menu</nav><main><script>bad</script><p>Read</p></main>','https://example.org')
+assert(ok and item.story_content=='<p>Read</p>')
+`, 'device-defaults')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>1})
+console.log('Passed read/unread ordering, automatic Wi-Fi, stock artwork selection, URL filtering and text extraction')

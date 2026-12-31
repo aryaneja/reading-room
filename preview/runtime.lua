@@ -42,6 +42,10 @@ local Html=Widget:extend{free=noop,freeBb=noop,_render=noop,page_number=1}
 function Html:setContent(body,css,font)
     self.page_count=math.floor(host:layout(body,css,font,self.dimen.w,self.dimen.h))
 end
+function Html:getLinkByPosition(pos)
+    local href=host.linkAt and host:linkAt(pos.x,pos.y)
+    if href then return {uri=href} end
+end
 function Html:setPageNumber(n) self.page_number=n end
 function Html:setStrokeLevel(level) self.stroke=level end
 function Html:paintTo(_,x,y) host:page(x,y,self.page_number,self.stroke) end
@@ -67,12 +71,21 @@ function UI:close(w)
         if stack[i]==w then table.remove(stack,i); break end
     end
     if w.onCloseWidget then w:onCloseWidget() end
+    local parent=stack[#stack]
+    if w.browser and w.browser.parent==parent and parent.box then
+        parent:layout(parent.mode,parent.font)
+    end
 end
 mod["ui/uimanager"]=UI
 mod["ui/widget/infomessage"]=Widget
 mod["ui/widget/buttondialog"]=Widget
 mod.logger={warn=function(msg,err) error(msg.." "..tostring(err)) end}
 mod["ui/network/manager"]={runWhenConnected=immediate}
+mod["socketutil"]={set_timeout=noop,reset_timeout=noop}
+mod["socket.http"]={request=function(opts)
+    opts.sink("<title>Night trains</title><article><p>A sleeper train leaves the city every evening and reaches the coast by morning.</p></article>")
+    return 1,200,{}
+end}
 mod["socket.url"]={escape=function(s)return s end}
 mod.util={fixUtf8=function(s)return s end,htmlEntitiesToUtf8=function(s)return s end,
     htmlEscape=function(s)return (s:gsub("&","&amp;"):gsub("<","&lt;")) end}
@@ -118,6 +131,15 @@ G_reader_settings={
     end,
 }
 os.getenv=noop
+local downloads={}
+mod.readingroom_store={
+    location=function(service,id)return service..id end,
+    read=function(key)return downloads[key] end,
+    write=function(key,value)downloads[key]=value;return true end,
+    remove=function(key)downloads[key]=nil end,
+}
+client.getCredentials=function()return "sample" end
+client.instapaper.oauth_token="sample"
 client.instapaper.adoptApiState=noop
 client.instapaper.backgroundSync=noop
 local ui={onClose=onlyKindle,
@@ -138,7 +160,7 @@ return function(_,action,x,y,direction)
     elseif action=="article" or action=="full" then
         w:article(1)
         if action=="full" then stack[#stack]:fullText() end
-    elseif action=="adjacent" and w.box and not w.options then
+    elseif action=="adjacent" and w.box and w.browser.adjacent and not w.options then
         w.browser:adjacent(w,x)
     elseif action=="back" and w.options then w:toggleOptions()
     elseif action=="back" and #stack>2 then UI:close(w)
@@ -155,6 +177,14 @@ return function(_,action,x,y,direction)
         w=stack[#stack-1]
     end
     w:paintTo(bb)
+    if host.hit and not w.buttons then
+        local items=w.options and w.controls or w.hits
+        for _,hit in ipairs(items or {}) do
+            local scale=w.scale
+            host:hit(hit.x*scale,hit.y*scale,(hit.w or hit.right-hit.x)*scale,
+                (hit.h or hit.bottom-hit.y)*scale,hit.holdable or false)
+        end
+    end
     if w.box and w.browser.section=="instapaper" then return "saved" end
     if w.section=="instapaper" then return "instapaper" end
     if w.box then return w.mode=="full" and "full" or "article" end

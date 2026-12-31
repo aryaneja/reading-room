@@ -8,7 +8,7 @@
 <style>
 /* fonts */
 * {box-sizing:border-box}
-body {margin:0;color:var(--foreground,#20221f);font:13px rrsans,sans-serif}
+body {margin:0;color:var(--foreground,#20221f);font:13px rrserif,serif}
 html:not(.inline) {background:#efefeb}
 header,footer,nav,button {display:flex;align-items:center}
 header,footer {justify-content:space-between;gap:10px}
@@ -16,7 +16,7 @@ header {flex-wrap:wrap;padding:12px 0}
 body>header,body>footer {max-width:1100px;margin:auto}
 html:not(.inline) body {padding:0 22px}
 strong {font:700 18px rrserif,serif;letter-spacing:-.5px}
-nav {gap:6px;flex-wrap:wrap}
+nav {gap:6px;flex-wrap:wrap;min-width:0}
 button,select {background:var(--card,#fafaf8);color:inherit;border:1px solid var(--border,#ccccca);border-radius:7px;font:inherit;padding:0 11px;height:33px;gap:7px;cursor:pointer}
 button:hover,select:hover {background:var(--secondary,#e0e1de)}
 button:focus-visible,select:focus-visible,#screen:focus-visible {outline:2px solid #399483;outline-offset:2px}
@@ -25,11 +25,15 @@ main {display:grid;justify-items:center;min-width:max-content;padding:4px 0}
 #screen {position:relative;background:white;overflow:hidden;color:black;box-shadow:0 0 0 1px #0002,0 4px 15px #0001;cursor:pointer;touch-action:none;user-select:none}
 #device {position:absolute;transform-origin:0 0;pointer-events:none}
 #choices {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;color:#111;border:3px solid;border-radius:15px;box-shadow:0 4px 0 #0003;width:70%;padding:25px;pointer-events:auto}
-#choices strong {display:block;font:700 32px rrserif,serif;padding:14px 10px 28px}
-#choices button {display:block;background:white;width:100%;height:100px;color:black;border:none;border-top:2px solid #aaa;border-radius:0;font:400 32px rrsans,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#choices strong {display:block;font:700 32px rrserif,serif;padding:14px 10px 28px;overflow-wrap:anywhere}
+#choices {max-height:96%;overflow:auto}
+#choices button {overflow:hidden;text-overflow:ellipsis}
+#choices button {display:block;background:white;width:100%;height:100px;color:black;border:none;border-top:2px solid #aaa;border-radius:0;font:400 32px rrserif,serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #choices button:active {background:black;color:white}
 #page {position:absolute;overflow:hidden}
 #device canvas {position:relative;z-index:1}
+#targets button {background:transparent;border:0;position:absolute;z-index:2;border-radius:0;padding:0}
+#targets button:focus-visible {outline:5px solid #111;outline-offset:-5px;box-shadow:inset 0 0 0 8px white}
 #choices {z-index:2}
 footer {padding:11px 0 14px;color:var(--muted-foreground,#53564f);font-size:12px;flex-wrap:wrap}
 #message {position:fixed;bottom:16px;left:50%;transform:translateX(-50%);max-width:92%;padding:12px 18px;background:#222;color:#fff;border-radius:8px}
@@ -56,7 +60,7 @@ footer {padding:11px 0 14px;color:var(--muted-foreground,#53564f);font-size:12px
 </header>
 <main>
 <div id="screen" role="application" tabindex="0" aria-label="Paperwhite preview. Select a service, publisher, collection or headline. Use arrows to turn pages and Escape to return.">
-<div id="device"><canvas></canvas><div id="page"></div><div id="choices" hidden></div></div>
+<div id="device"><canvas></canvas><div id="page"></div><div id="targets"></div><div id="choices" role="dialog" aria-label="Article actions" hidden></div></div>
 </div>
 </main>
 <footer><span id="status">Loading sample stories…</span><span>← → &nbsp; Pages &nbsp; · &nbsp; Esc &nbsp; Back</span></footer>

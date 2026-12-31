@@ -5,11 +5,9 @@ local View=require("readingroom_ui")
 local UI=require("ui/uimanager")
 local BB=require("ffi/blitbuffer")
 local Info=require("ui/widget/infomessage")
-local Network = require("ui/network/manager")
 local Builder = require("rssreader_menu")
 local utils = require("rssreader_menu_utils")
 local sync = require("rssreader_offline_sync")
-local util = require("util")
 local logger = require("logger")
 
 local Browser = View:extend{section="newsblur"}
@@ -153,7 +151,7 @@ end
 function Browser:online(label, action)
     self.request = (self.request or 0)+1
     local ticket = self.request
-    Network:runWhenConnected(function()
+    View.connected(function()
         if not UI:isWidgetShown(self) or ticket ~= self.request then return end
         self.loading = label
         self:invalidate()
@@ -198,7 +196,7 @@ function Browser:refresh()
         end)
     end
     if sync.shouldSyncBeforeOpen(self.account.name) then
-        sync.autoSync(self.builder,{account=self.account.name,on_done=reload})
+        View.connected(function() sync.autoSync(self.builder,{account=self.account.name,on_done=reload}) end)
     else
         reload()
     end
@@ -301,7 +299,7 @@ function Browser:fetchBatch(advance,reader)
                     if utils.appendUniqueStory(s.stories,s.seen,story) then
                         utils.normalizeStoryLink(story)
                         if self.marking and self.marking[utils.storyUniqueKey(story)] then
-                            utils.setStoryReadState(story,true)
+                            utils.setStoryReadState(story,not self.marking[utils.storyUniqueKey(story)].target)
                         end
                         story._roomUnread=utils.isUnread(story)
                     end
@@ -331,7 +329,7 @@ function Browser:fetchBatch(advance,reader)
             end)
         end)
     end
-    Network:runWhenConnected(function()
+    View.connected(function()
         if not current() then return end
         if reader then
             if reader.closed or reader.busy then return end
@@ -368,27 +366,39 @@ function Browser:page(left,step)
     self:invalidate()
 end
 
-function Browser:markRead(story)
-    if not utils.isUnread(story) then return end
+-- Serialize changes per story. An immediate "unread" tap must win over
+-- the background read started when the article was opened.
+function Browser:setUnread(story,unread)
     local id=story.story_feed_id or story.feed_id or self.state.id
     local key=utils.storyUniqueKey(story)
-    if not key or not id or id==aggregate then return end
+    if not key or not id or id==aggregate or utils.isUnread(story)==unread then return end
     self.marking=self.marking or {}
-    if self.marking[key] then return end
-    self.marking[key]=true
-    utils.setStoryReadState(story,true)
+    local pending=self.marking[key]
+    utils.setStoryReadState(story,not unread)
     self:readChanged(story)
-    runJob(function()
-        local ok,result=self.client:markStoryAsRead(id,story)
-        return ok and not (type(result)=="table" and tonumber(result.code)==-1)
-    end,function(ok)
-        self.marking[key]=nil
-        if not ok and not utils.isUnread(story) then
-            utils.setStoryReadState(story,false)
-            self:readChanged(story)
-            if UI:isWidgetShown(self) then notify("NewsBlur couldn’t sync this read. It’s still unread.") end
-        end
-    end)
+    if pending then pending.target=unread; pending.story=story; return end
+    pending={target=unread,story=story,confirmed=not unread}
+    self.marking[key]=pending
+    local function send()
+        local target=pending.target
+        local item=pending.story
+        runJob(function()
+            local ok,result
+            if target then ok,result=self.client:markStoryAsUnread(id,item)
+            else ok,result=self.client:markStoryAsRead(id,item) end
+            return ok and not (type(result)=="table" and tonumber(result.code)==-1)
+        end,function(ok)
+            if ok then pending.confirmed=target end
+            if target~=pending.target and pending.target~=pending.confirmed then return send() end
+            self.marking[key]=nil
+            if pending.target~=pending.confirmed then
+                utils.setStoryReadState(pending.story,not pending.confirmed)
+                self:readChanged(pending.story)
+                if UI:isWidgetShown(self) then notify("NewsBlur couldn’t sync the read status.") end
+            end
+        end)
+    end
+    send()
 end
 
 function Browser:waitForNext(reader)
@@ -415,14 +425,15 @@ function Browser:article(i, hold, previous)
     local story = stories[i]
     if not story then return end
     if hold then
-        local ctx = {feed_type="newsblur", account=self.account,client=self.client,
-            refresh=function() self:invalidate() end}
-        if s.id~=aggregate then ctx.feed_id=s.id end
         local unread=utils.isUnread(story)
         self.owner:choices(story.story_title,{
             {"Read",function() self:article(i) end},
             {unread and "Mark as read" or "Mark as unread",function()
-                self.builder:handleStoryAction(stories,i,unread and "mark_read" or "mark_unread",story,ctx)
+                self:setUnread(story,not unread)
+            end},
+            {"Save to Instapaper",function()
+                local link=story.story_permalink or story.permalink
+                require("readingroom_links").menu({browser=self,link=link},link,"save")
             end},
         })
     else
@@ -433,7 +444,7 @@ function Browser:article(i, hold, previous)
         end)
         if ok and opened then
             s.rightPage=math.ceil(i/self.pageSize)
-            self:markRead(story)
+            self:setUnread(story,false)
             self.owner:remember(self,story,i)
         else
             notify("Couldn’t open that story.")
@@ -528,15 +539,8 @@ function Browser:draw(bb)
         local unread=utils.isUnread(story)
         local feed=s.feeds[tostring(story.story_feed_id or story.feed_id or s.id)]
         local source=feed and feed.title or story.feed_title or s.feeds[s.id].title
-        if s.id~=aggregate then source=type(story.author)=="string" and story.author or "" end
         local title=utils.replaceRightSingleQuoteEntities(story.story_title or story.title or "Untitled story")
-        if story._roomSnippet==nil then
-            local raw=story.story_content or story.content
-            local sample=type(raw)=="string" and {story_content=raw:sub(1,4096)} or story
-            local ok,snippet=pcall(utils.storySnippet,sample,180)
-            story._roomSnippet=ok and snippet and util.fixUtf8(snippet,"") or ""
-        end
-        self:headline(text,rect,row,idx,source,View.age(story.timestamp),title,story._roomSnippet,unread)
+        self:headline(text,rect,row,idx,source,title,story,unread)
     end
     self:footer(text,rect,icon,s.leftPage,self.sourcePages,s.rightPage,s.more or s.rightPage*self.pageSize<#s.stories)
 end

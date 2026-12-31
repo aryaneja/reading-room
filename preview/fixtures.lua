@@ -26,7 +26,7 @@ local subjects = {
 local authors={"Leah West","Tom Reed","Mira Lane","Ari Bell","Theo James","Anna Ford","Kit Hall"}
 local train=[[
 <p>At ten minutes to eleven, the departure board flickers and everyone on the concourse looks up. There is only one train left. Its destination is a city that will be waking up just as we arrive.</p>
-<p>On board, the conductor has made up the bunks. There is a small reading lamp above each pillow and a paper timetable tucked into the window frame.</p>]]
+<p>On board, the conductor has made up the bunks. There is a small reading lamp above each pillow and a <a href="https://rail.example/timetable">paper timetable</a> tucked into the window frame.</p>]]
 local photo='<figure><img src="https://example.invalid/rail.svg"><figcaption>The railway through the valley, drawn for this sample issue.</figcaption></figure>'
 local continuation=[[
 <h2>After the last departure</h2>
@@ -92,6 +92,10 @@ function client:authorizedRequest(opts)
     local hash=opts.url:match("story_hash=(.+)$")
     return true,{original_text=self.originals[hash]}
 end
+function client:markStoryAsUnread(_,story)
+    self.read[story.story_hash]=false
+    return true,{}
+end
 function client:markStoryAsRead(_,story)
     self.read[story.story_hash]=true
     return true,{}
@@ -99,6 +103,10 @@ end
 -- Reuse the sample issue for saved articles. No account or network access.
 local saved={archived={[14]=true,[15]=true},deleted={},stars={[2]=true,[5]=true,[10]=true},progress={[2]=.34,[4]=.68}}
 client.instapaper=saved
+function saved:apiAddBookmark(params)
+    table.insert(subjects,{"Saved article",params.url})
+    return true
+end
 function saved:isLoggedIn() return true end
 function saved:usesV2() return true end
 function saved:apiListFolders()
@@ -111,7 +119,7 @@ function saved:apiListBookmarks(folder,limit,offset)
         if not self.deleted[i] and ((folder=="unread" and not self.archived[i]) or (folder=="starred" and self.stars[i])
             or (folder=="archive" and self.archived[i]) or (folder=="long" and i%2==0)
             or (folder=="travel" and (i==1 or i==8 or i==10)) or (folder=="design" and i%3==0)) then
-            table.insert(list,{bookmark_id=i,title=subject[1],description=subject[2],progress=self.progress[i],
+            table.insert(list,{bookmark_id=i,word_count=240+170*i,title=subject[1],description=subject[2],progress=self.progress[i],
                 author=authors[(i-1)%#authors+1],url="https://"..domains[(i-1)%#domains+1].."/"..i,
                 time=os.time()-i*i*870,starred=self.stars[i] and "1" or "0"})
         end

@@ -65,12 +65,13 @@ function Room:choices(title,items)
     local dialog
     local buttons={}
     for _,item in ipairs(items) do
-        table.insert(buttons,{{text=item[1]:gsub("%s+"," "),callback=function()
+        table.insert(buttons,{{text=item[1]:gsub("%s+"," "),font_face="NotoSerif-Regular.ttf",font_bold=false,callback=function()
             UI:close(dialog)
             if item[2] then self:attempt(item[2]) end
         end}})
     end
-    dialog=require("ui/widget/buttondialog"):new{title=title,buttons=buttons,width_factor=.78}
+    dialog=require("ui/widget/buttondialog"):new{title=title,buttons=buttons,width_factor=.78,
+        title_face=require("ui/font"):getFace("NotoSerif-Bold.ttf",20)}
     UI:show(dialog)
 end
 
@@ -92,9 +93,7 @@ function Room:menu(browser)
         end
     end
     local title=#rows>0 and "Continue reading" or nil
-    if self.ui.rssreader then
-        table.insert(rows,{"Offline stories",function() self.ui.rssreader:onRSSReaderOffline() end})
-    end
+    table.insert(rows,{"Offline reading",function() require("readingroom_offline").menu(self) end})
     table.insert(rows,{"KOReader",function() browser:close() end})
     table.insert(rows,{"Back to Kindle",function() browser:close(); self.ui:onClose() end})
     self:choices(title,rows)
@@ -112,6 +111,7 @@ end
 
 function Room:init()
     if self.ui.document or not self.ui.registerPostInitCallback then return end
+    require("readingroom_device").configure()
     self.ui.menu:registerToMainMenu(self)
     self.ui:registerPostInitCallback(function()
         local bar=self.ui.title_bar

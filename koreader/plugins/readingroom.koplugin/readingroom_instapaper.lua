@@ -1,7 +1,6 @@
 -- The installed Instapaper plugin owns the account, requests and sync queue.
 local View=require("readingroom_ui")
 local job=require("readingroom_job")
-local Network=require("ui/network/manager")
 local UI=require("ui/uimanager")
 local Info=require("ui/widget/infomessage")
 local BB=require("ffi/blitbuffer")
@@ -56,17 +55,18 @@ end
 -- still needs to update the list after the server confirms it.
 function Browser:load(label,reader,work,done,mutation)
     local state=self.state
-    Network:runWhenConnected(function()
+    View.connected(function()
         if self.state~=state or self.loading or (reader and reader.closed)
             or not UI:isWidgetShown(self) or not current(self.plugin,self.cache) then return end
         local ticket={cancelOnClose=not mutation and reader}
         self.loading=ticket
         self.status=label
-        if reader then reader.busy=label; UI:setDirty(reader,"ui") else self:invalidate() end
+        if reader then reader.busy=label; UI:setDirty(reader,"ui")
+        elseif #state.stories==0 or label~="Opening…" then self:invalidate() end
         self:request(work,function(result)
             if self.loading~=ticket then return end
             self.loading,self.status=nil,nil
-            self:invalidate()
+            if not result or label~="Opening…" then self:invalidate() end
             if ticket.cancelOnClose and reader.closed then return end
             if reader and not reader.closed then
                 reader.busy=nil
@@ -99,13 +99,31 @@ local function storyFor(b)
     return story
 end
 
-function Browser:fetch(append,reader)
+function Browser:fetch(append,reader,refill)
     local state=self.state
     local offset=append and state.offset or 0
     self:load(append and "Loading more…" or "Updating…",reader,function(api)
         local limit=api:usesV2() and 50 or api.article_limit or 50
+        -- The v2 plugin drops word counts during normalization. Capture them
+        -- on this detached request only, without downloading each article.
+        local counts={}
+        local request=api.apiRequestV2
+        if request then
+            function api:apiRequestV2(...)
+                local success,data,code,err=request(self,...)
+                if success and type(data)=="table" then
+                    for _,item in ipairs(data.bookmarks or {}) do
+                        counts[tostring(item.id)]=tonumber(item.word_count)
+                    end
+                end
+                return success,data,code,err
+            end
+        end
         local ok,items,count,total=api:apiListBookmarks(state.id,limit,offset)
         if not ok then return end
+        for _,item in ipairs(items) do
+            item.word_count=item.word_count or counts[tostring(item.bookmark_id)]
+        end
         count=count or #items
         return {items=items,offset=offset+count,total=total,more=api:usesV2() and count>0
             and ((total and offset+count<total) or (not total and count>=limit))}
@@ -124,13 +142,17 @@ function Browser:fetch(append,reader)
                 if queued and (tonumber(queued.progress_timestamp) or 0)>=(tonumber(b.progress_timestamp) or 0) then
                     b.progress=queued.progress
                 end
-                table.insert(state.stories,storyFor(b))
+                local story=storyFor(b)
+                local body=self.cache.bodies[key]
+                if body then View.minutes(story,body.html) end
+                table.insert(state.stories,story)
             end
         end
         state.offset,state.total,state.more=batch.offset,batch.total,batch.more and #state.stories>n
         state.updated,state.used=os.time(),os.time()
         put(self.cache.lists,state.id,state,6)
         if append then
+            if refill then return end
             if reader then self:article(reader.index+1,false,reader)
             else self:page(false,1) end
         elseif not self.cache.folderTime or os.time()-self.cache.folderTime>=600 then self:folders() end
@@ -182,9 +204,27 @@ function Browser:manage(story,action,reader)
                 if deleting then reader.moved=false end
                 reader:close()
             end
-            self.cache.lists={}
-            self.state={id=self.state.id,stories={},rightPage=1}
-            self:refresh()
+            local id=tostring(story.bookmark.bookmark_id)
+            for folder,list in pairs(self.cache.lists) do
+                if deleting or (folder~="starred" and folder~="archive") then
+                    for i,item in ipairs(list.stories) do
+                        if tostring(item.bookmark.bookmark_id)==id then
+                            table.remove(list.stories,i)
+                            list.seen[id]=nil
+                            list.offset=math.max(0,list.offset-1)
+                            if list.total then list.total=math.max(0,list.total-1) end
+                            list.rightPage=math.min(list.rightPage,math.max(1,math.ceil(#list.stories/self.pageSize)))
+                            break
+                        end
+                    end
+                end
+            end
+            if deleting then
+                self.cache.bodies[id]=nil
+                pcall(function()require("readingroom_offline").remove(self.owner,id)end)
+            else self.cache.lists.archive=nil end
+            self:invalidate()
+            if self.state.more and #self.state.stories==0 then self:fetch(true,nil,true) end
         end,true)
     end
     if deleting then
@@ -252,6 +292,7 @@ function Browser:article(i,held,previous)
         body.used=os.time()
         story.author=body.author or story.author
         story.story_content=body.html
+        View.minutes(story,body.html)
         local ok,opened=pcall(function()
             return require("readingroom_article").open(self,story,story.source,View.painter,i,previous)
         end)
@@ -304,7 +345,7 @@ function Browser:draw(bb)
                 if not active then rect(0,y+rowH-1,col,1,light) end
                 self:hit(0,y,col,rowH,function()
                     if node.value then self:select(node.value)
-                    elseif not self.cache.folders then Network:runWhenConnected(function() self:folders() end) end
+                    elseif not self.cache.folders then View.connected(function() self:folders() end) end
                 end)
             end
         end
@@ -318,12 +359,7 @@ function Browser:draw(bb)
         local idx=(s.rightPage-1)*self.pageSize+row
         local story=s.stories[idx]
         if not story then break end
-        local progress=story._roomPosition or 0
-        local source=story.source
-        if tonumber(story.bookmark.starred)==1 then source="★  "..source end
-        local age=View.age(story.timestamp)
-        if progress>0 then age=math.floor(progress*100+.5).."%  ·  "..age end
-        self:headline(text,rect,row,idx,source,age,story.story_title,story.bookmark.description)
+        self:headline(text,rect,row,idx,story.source,story.story_title,story)
     end
     self:footer(text,rect,icon,self.leftPage,self.pages,s.rightPage,s.more or s.rightPage*self.pageSize<#s.stories)
 end

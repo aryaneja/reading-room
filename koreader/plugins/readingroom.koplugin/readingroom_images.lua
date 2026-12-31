@@ -14,7 +14,8 @@ function Images.fetchStories(client,id,options)
         if ok and type(data)=="table" and type(data.stories)=="table" then
             for _,entry in ipairs(data.stories) do
                 if entry.story_hash then
-                    metadata[entry.story_hash]={secure=entry.secure_image_urls,original=entry.image_urls}
+                    metadata[entry.story_hash]={secure=entry.secure_image_urls,original=entry.image_urls,
+                        words=tonumber(entry.word_count or entry.story_word_count)}
                 end
             end
         end
@@ -22,7 +23,10 @@ function Images.fetchStories(client,id,options)
     end
     local ok,result=proxy:fetchStories(id,options)
     if ok then
-        for _,story in ipairs(result.stories or {}) do story._roomImages=metadata[story.story_hash] end
+        for _,story in ipairs(result.stories or {}) do
+            story._roomImages=metadata[story.story_hash]
+            if story._roomImages then story.word_count=story._roomImages.words end
+        end
     end
     return ok,result
 end
@@ -32,7 +36,7 @@ local function remote(src,link)
     src=util.htmlEntitiesToUtf8(src):match("^%s*(.-)%s*$")
     if src:match("^//") then src="https:"..src end
     if not src:match("^https?://") then
-        if not link or src:find("^[%a][%w%.+%-]*:") or src:match("^#") then return end
+        if not link or src:sub(1,1)=="#" or not url.absolute or src:find("^[%a][%w%.+%-]*:") or src:match("^#") then return end
         src=url.absolute(link,src)
     end
     if not src or src:find('[%c"<>\\]') then return end
@@ -43,6 +47,8 @@ local function remote(src,link)
     if not host:match("^[%w%.%-]+%.[a-z][a-z]+$") or host:match("%.local$") or host:match("%.localhost$") then return end
     return (src:gsub(" ","%%20"))
 end
+
+Images.remote=remote
 
 local function attributes(tag)
     local attrs={}
@@ -99,6 +105,12 @@ function Images.prepare(raw,link,metadata)
         local slash,name=tag:match("^<%s*(/?)%s*([%w]+)")
         if not name then return "" end
         name=name:lower()
+        if name=="a" then
+            if slash=="/" then return "</a>" end
+            local href=remote(attributes(tag).href,link)
+            if href then return '<a href="'..href:gsub("&","&amp;")..'">' end
+            return "<a>"
+        end
         if allowed[name] then return "<"..slash..name..">" end
         if name~="img" or slash=="/" then return "" end
         local a=attributes(tag)
@@ -118,7 +130,7 @@ function Images.prepare(raw,link,metadata)
         end
         html=table.concat(lead)..html
     end
-    return {html=html,slots=slots,count=#slots,loaded=0}
+    return {html=html,slots=slots,count=#slots,loaded=0,links=html:find('<a href=',1,true)~=nil}
 end
 
 local function stored(sources,files)
