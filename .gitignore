@@ -1,0 +1,13 @@
+.DS_Store
+node_modules/
+dist/
+.env*
+*.zip
+*.log
+*.sqlite*
+*.db
+*.bak
+koreader/settings/
+koreader/cache/
+koreader/history/
+koreader/settings.reader.lua
