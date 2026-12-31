@@ -1,6 +1,6 @@
 # Reading Room
 
-A KOReader plugin for browsing NewsBlur and Instapaper in two panes and reading articles on Kindle. Two Library shortcuts open NewsBlur or Instapaper. The starting point is `v1.2.0`, the version tested on a 12th-generation Paperwhite.
+A KOReader plugin for browsing NewsBlur and Instapaper in two panes and reading articles on Kindle. One Reading Room shortcut opens both services. The starting point is `v1.2.0`, the version tested on a 12th-generation Paperwhite.
 
 ## Try changes on desktop
 
@@ -21,7 +21,7 @@ This opens a self-contained local HTML file in your default browser. Once built,
 
 ### Reading articles
 
-Reading Room opens NewsBlur by default. The two Kindle Library shortcuts still go directly to their respective services. The top-left menu lets you resume the most recent cached article from each service, open offline stories, return to KOReader or exit to Kindle. Reading Room no longer scans your library or opens books. KOReader and its plugins remain available separately.
+Open **Reading Room** in the Kindle Library to start in NewsBlur. Tap **Instapaper** or **NewsBlur** in the top bar to switch services. The top-left menu lets you resume the most recent cached article from each service, open offline stories, return to KOReader or exit to Kindle. Reading Room no longer scans your library or opens books. KOReader and its plugins remain available separately.
 
 Hold a NewsBlur headline to mark it read or unread. Tap a headline to read. The bottom document icon toggles between the feed (outline) and full text (filled). Reading Room remembers the last successful choice per NewsBlur feed ID, including in All unread. If full text is unavailable, you can keep reading the feed. The preference stays on your device. The desktop preview stores sample feed choices in browser storage where available. Reset clears them.
 
@@ -51,4 +51,4 @@ The current setup uses KOReader, RSS Reader with a signed-in NewsBlur account, a
 git archive --format=zip --output=ReadingRoom.zip HEAD documents koreader/plugins/readingroom.koplugin
 ```
 
-Use `v1.2.0` in place of `HEAD` to export the original baseline. Keep the folder layout when transferring. Never copy the desktop tools or dependencies to the Kindle. Keep device settings, books, credentials and caches out of this repository.
+Use `v1.2.0` in place of `HEAD` to export the original baseline. Keep the folder layout when transferring. After verifying that `documents/ReadingRoom.sh` and its plugin are installed, remove the older `NewsBlur.sh`, `Instapaper.sh` and `koreader_launcher_asap.sh` shortcuts from `documents` if you want only one Library entry. Leave the KOReader installation and service plugins in place. Never copy the desktop tools or dependencies to the Kindle. Keep device settings, books, credentials and caches out of this repository.
