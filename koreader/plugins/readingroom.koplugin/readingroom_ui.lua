@@ -161,16 +161,11 @@ function View:header(bb)
     tab("newsblur","NewsBlur",w*.40)
     tab("instapaper","Instapaper",w*.58)
     local listener=self.owner.ui.devicelistener
-    if require("device").hasFrontlight and require("device"):hasFrontlight() then
-        icon("sun",w-242,39,39)
-        self:hit(w-290,0,96,78,function() self:toggleOptions() end,false,"Display settings")
-    end
-    if listener and listener.onSetNightMode then
-        icon("moon",w-146,39,38)
-        self:hit(w-194,0,96,78,function()
-            listener:onSetNightMode(not G_reader_settings:readSetting("night_mode"))
-            self:invalidate()
-        end,false,"Toggle dark mode")
+    local device=require("device")
+    if (device.hasFrontlight and device:hasFrontlight()) or (listener and listener.onSetNightMode) then
+        local dark=G_reader_settings:readSetting("night_mode")
+        icon(dark and "moon" or "sun",w-150,39,39)
+        self:hit(w-202,0,104,78,function() self:toggleOptions() end,false,"Display settings")
     end
     icon(nil,w-54,39,39,false,self.owner.path.."/reload.svg")
     self:hit(w-98,0,98,78,function()

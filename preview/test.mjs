@@ -1191,10 +1191,19 @@ local png=string.char(137).."PNG"..string.char(13,10,26,10,0,0,0,13).."IHDR"..st
 local ico=string.char(0,0,1,0,1,0,16,16,0,0,1,0,32,0,#png,0,0,0,22,0,0,0)..png
 assert(icon.image(ico)==png and not icon.image(ico:sub(1,-2)))
 dispatch(nil,"paint")
-dispatch(nil,"tap",854,39)
-assert(G_reader_settings.night_mode)
-dispatch(nil,"tap",758,39)
+local buttons=0
+for _,hit in ipairs(news.hits) do
+    if hit.hint=="Display settings" then buttons=buttons+1 end
+    assert(hit.hint~="Toggle dark mode")
+end
+assert(buttons==1)
+dispatch(nil,"tap",850,39)
 assert(news.options and #news.controls==8)
+dispatch(nil,"tap",news.controls[8].x+10,news.controls[8].y+30)
+assert(G_reader_settings.night_mode and news.options)
+dispatch(nil,"back")
+dispatch(nil,"tap",850,39)
+assert(news.options and G_reader_settings.night_mode)
 dispatch(nil,"tap",news.controls[2].x+10,news.controls[2].y+30)
 assert(m.device:getPowerDevice():frontlightIntensity()==19)
 dispatch(nil,"back")

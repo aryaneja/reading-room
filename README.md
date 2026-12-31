@@ -38,7 +38,7 @@ koreader/plugins/readingroom.koplugin/icons/…
 
 | Where | What to do |
 | --- | --- |
-| Home | Switch services with the two centre icons. Tap the sun for brightness and warmth or the moon to toggle dark mode. The download icon opens offline status. |
+| Home | Switch services with the two centre icons. Tap the sun (moon in dark mode) beside refresh to adjust brightness, warmth and dark mode. The download icon opens offline status. |
 | NewsBlur | Filter publishers and headlines independently with **Unread** or **All**. Hold a headline to mark it read or unread, or save it to Instapaper. |
 | NewsBlur article | Tap **…** to save the original link to Instapaper or change the story’s read status. Tap the document to switch between feed and full text. The choice is remembered per publication. Double arrows switch stories. |
 | Web links | Tap the article title ↗ or an underlined link for [reading and browser options](#opening-links). Hold a NewsBlur article to save it. |
