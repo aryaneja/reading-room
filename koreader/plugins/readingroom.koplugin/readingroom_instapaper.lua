@@ -52,13 +52,14 @@ function Browser:request(work,done)
     end)
 end
 
--- Discard stale results when a collection changes or a reader closes.
-function Browser:load(label,reader,work,done)
+-- Closing the reader cancels navigation, but a submitted bookmark change
+-- still needs to update the list after the server confirms it.
+function Browser:load(label,reader,work,done,mutation)
     local state=self.state
     Network:runWhenConnected(function()
         if self.state~=state or self.loading or (reader and reader.closed)
             or not UI:isWidgetShown(self) or not current(self.plugin,self.cache) then return end
-        local ticket={reader=reader}
+        local ticket={cancelOnClose=not mutation and reader}
         self.loading=ticket
         self.status=label
         if reader then reader.busy=label; UI:setDirty(reader,"ui") else self:invalidate() end
@@ -66,8 +67,8 @@ function Browser:load(label,reader,work,done)
             if self.loading~=ticket then return end
             self.loading,self.status=nil,nil
             self:invalidate()
-            if reader then
-                if reader.closed then return end
+            if ticket.cancelOnClose and reader.closed then return end
+            if reader and not reader.closed then
                 reader.busy=nil
                 UI:setDirty(reader,"ui")
             end
@@ -167,33 +168,41 @@ function Browser:page(left,step)
     self:invalidate()
 end
 
-function Browser:actions(story,reader)
-    if not current(self.plugin,self.cache) then return end
-    local b=story.bookmark
-    local function apply(action)
-        if not current(self.plugin,self.cache) then return end
-        self:load(action=="delete" and "Deleting…" or "Archiving…",reader,function(api)
-            return api:apiBookmarkAction(action,b.bookmark_id)
+-- Both the article toolbar and the headline menu use the same confirmation
+-- and refresh path. An archived article cannot be archived a second time.
+function Browser:manage(story,action,reader)
+    if self.loading or not current(self.plugin,self.cache) then return end
+    local deleting=action=="delete"
+    if not deleting and (action~="archive" or self.state.id=="archive") then return end
+    local function apply()
+        self:load(deleting and "Deleting…" or "Archiving…",reader,function(api)
+            return api:apiBookmarkAction(action,story.bookmark.bookmark_id)
         end,function()
-            if reader then
-                if action=="delete" then reader.moved=false end
+            if reader and not reader.closed then
+                if deleting then reader.moved=false end
                 reader:close()
             end
             self.cache.lists={}
             self.state={id=self.state.id,stories={},rightPage=1}
             self:refresh()
-        end)
+        end,true)
     end
+    if deleting then
+        self.owner:choices("Delete from Instapaper?",{{"Cancel"},{"Delete",apply}})
+    else
+        apply()
+    end
+end
+
+function Browser:actions(story)
     local rows={}
-    if not reader and tonumber(b.starred)~=1 then
+    if tonumber(story.bookmark.starred)~=1 then
         table.insert(rows,{"Star",function() self:star(story) end})
     end
     if self.state.id~="archive" then
-        table.insert(rows,{"Archive",function() apply("archive") end})
+        table.insert(rows,{"Archive",function() self:manage(story,"archive") end})
     end
-    table.insert(rows,{"Delete…",function()
-        self.owner:choices("Delete from Instapaper?",{{"Cancel"},{"Delete",function() apply("delete") end}})
-    end})
+    table.insert(rows,{"Delete…",function() self:manage(story,"delete") end})
     self.owner:choices(story.story_title,rows)
 end
 
@@ -209,7 +218,7 @@ function Browser:star(story,reader)
             end
         end
         self.cache.lists.starred=nil
-    end)
+    end,true)
 end
 
 function Browser:saveProgress(story)
@@ -233,7 +242,7 @@ end
 
 function Browser:article(i,held,previous)
     local story=self.state.stories[i]
-    if self.loading and self.loading.reader and self.loading.reader.closed then
+    if self.loading and self.loading.cancelOnClose and self.loading.cancelOnClose.closed then
         self.loading,self.status=nil,nil
     end
     if not story or self.loading or not current(self.plugin,self.cache) then return end

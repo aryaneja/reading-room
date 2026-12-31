@@ -48,7 +48,7 @@ const hints={
   'chevron.left':'Back to stories',article:'Show full text for this publication',
   'article.fill':'Use the feed for this publication',text:'Reading settings',
   'chevron.first':'Previous story','chevron.last':'Next story',
-  'star.empty':'Star article','star.full':'Starred',more:'More options'
+  'star.empty':'Star article','star.full':'Starred',archive:'Archive article',delete:'Delete article…'
 }
 let controls=[], paintingPage=false
 const host={
@@ -214,7 +214,7 @@ document.addEventListener('keydown',e=>{
     e.preventDefault()
     const next=e.key==='ArrowRight'
     if(e.shiftKey && ['article','full','saved'].includes(paper.dataset.view)){
-      run('tap',canvas.width*(next ? .93 : .77),canvas.height*.975)
+      run('adjacent',next ? 1 : -1)
     }else run('swipe',canvas.width*.8,canvas.height*.5,next?'west':'east')
   }
 })

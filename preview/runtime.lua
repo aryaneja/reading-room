@@ -138,6 +138,8 @@ return function(_,action,x,y,direction)
     elseif action=="article" or action=="full" then
         w:article(1)
         if action=="full" then stack[#stack]:fullText() end
+    elseif action=="adjacent" and w.box and not w.options then
+        w.browser:adjacent(w,x)
     elseif action=="back" and w.options then w:toggleOptions()
     elseif action=="back" and #stack>2 then UI:close(w)
     elseif action=="tap" or action=="swipe" or action=="hold" then

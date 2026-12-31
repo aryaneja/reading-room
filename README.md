@@ -16,7 +16,7 @@ This opens a self-contained local HTML file in your default browser. Once built,
 - Tap **NewsBlur** or **Instapaper** at the top to switch services. The desktop toolbar restarts at either list or at **Article**, **Full text** or **Saved article**. The selection becomes the starting screen on refresh. **Rotate** restarts the selected screen in the other orientation. **Reset** clears the sample state.
 - Choose **Unread** or **All** beside **Publishers** to filter the left pane. This is independent of the story filter. The preview starts with unread publishers. Reading the last story hides a publisher and any empty parent folders.
 - Open a headline and tap **Aa** for a floating panel with typeface, size, bold and spacing controls. Tap **Aa** again or tap outside to dismiss it. Opening and closing the panel preserves the current page. The preview remembers your choices until you reset or reload. The Kindle saves them in KOReader settings.
-- Double chevrons switch stories. Swipe or tap the left or right side of the article to turn pages. The page count is informational. The single back arrow returns to the headlines. On desktop, press **Shift + ← / →** to switch stories and **← / →** to turn pages. Escape goes back.
+- In NewsBlur, double chevrons switch stories. Swipe or tap the left or right side of the article to turn pages. The page count is informational. The single back arrow returns to the headlines. On desktop, press **Shift + ← / →** to switch stories and **← / →** to turn pages. Escape goes back.
 - Run `npm test` for navigation checks at three resolutions. Use `npm run build` to create `dist/Reading Room.html` without opening it.
 
 ### Reading articles
@@ -25,7 +25,7 @@ Reading Room opens NewsBlur by default. The two Kindle Library shortcuts still g
 
 Hold a NewsBlur headline to mark it read or unread. Tap a headline to read. The bottom document icon toggles between the feed (outline) and full text (filled). Reading Room remembers the last successful choice per NewsBlur feed ID, including in All unread. If full text is unavailable, you can keep reading the feed. The preference stays on your device. The desktop preview stores sample feed choices in browser storage where available. Reset clears them.
 
-In Instapaper, choose **Unread**, **Starred**, **Archive** or a folder. Tap the star in an article to favourite it. Hold a headline or tap **…** while reading to archive or delete it. Deleting requires confirmation. Switching articles or closing the reader after turning a page queues the approximate position through the Instapaper plugin.
+In Instapaper, choose **Unread**, **Starred**, **Archive** or a folder. Tap the star in an article to favourite it. Tap the archive box to archive an article immediately, or tap the trash can and confirm to delete it. Both actions return you to the collection. The archive button is disabled in Archive. Holding a headline opens the same actions. Switching articles or closing the reader after turning a page queues the approximate position through the Instapaper plugin.
 
 Reading Room reuses up to six Instapaper lists and six article bodies (5 MiB combined for bodies) in memory for ten minutes. The refresh icon reloads the selected list and clears the text cache. Images are temporary.
 

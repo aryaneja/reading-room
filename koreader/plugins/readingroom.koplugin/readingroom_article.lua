@@ -382,7 +382,7 @@ end
 
 -- The footer is the only chrome. Positions also define the touch targets.
 local newsBar={back=.07,mode=.21,type=.35,page=.50,prev=.74,next=.925}
-local savedBar={back=.07,star=.21,type=.35,page=.50,more=.65,prev=.79,next=.93}
+local savedBar={back=.07,star=.21,type=.35,page=.50,delete=.74,archive=.925}
 
 function Reader:barTap(action)
     if action=="back" then return self:close() end
@@ -390,7 +390,8 @@ function Reader:barTap(action)
     if action=="type" then self:toggleOptions()
     elseif action=="mode" then self:toggleMode()
     elseif action=="star" then self.browser:star(self.story,self)
-    elseif action=="more" then self.browser:actions(self.story,self)
+    elseif action=="delete" or action=="archive" then
+        self.browser:manage(self.story,action,self)
     elseif action=="prev" then self.browser:adjacent(self,-1)
     elseif action=="next" then self.browser:adjacent(self,1) end
 end
@@ -439,18 +440,19 @@ function Reader:draw(bb)
     rect(0,h-barHeight,w,2,light)
     icon("chevron.left",w*bar.back,cy,43)
     if bar.mode then
+        local s=self.browser.state
+        icon("chevron.first",w*bar.prev,cy,41,self.index<=1 or self.busy~=nil)
+        icon("chevron.last",w*bar.next,cy,41,(self.index>=#s.stories and not s.more) or self.busy~=nil)
         icon(self.mode=="full" and "article.fill" or "article",w*bar.mode,cy,42)
         if self.request then icon("more",w*bar.mode,cy+31,23) end
     else
         icon(tonumber(self.story.bookmark.starred)==1 and "star.full" or "star.empty",w*bar.star,cy,41)
-        icon("more",w*bar.more,cy,40)
+        icon("delete",w*bar.delete,cy,41,self.busy~=nil)
+        icon("archive",w*bar.archive,cy,41,self.busy~=nil or self.browser.state.id=="archive")
     end
     icon("text",w*bar.type,cy,45)
     if self.options then rect(w*bar.type-30,h-barHeight,60,5,black) end
     text(box.page_number.." / "..box.page_count,"cfont",24,w*bar.page,cy,w*.152,"center",gray)
-    local s=self.browser.state
-    icon("chevron.first",w*bar.prev,cy,41,self.index<=1 or self.busy~=nil)
-    icon("chevron.last",w*bar.next,cy,41,(self.index>=#s.stories and not s.more) or self.busy~=nil)
     if self.busy then icon("more",w*bar.page,cy+31,23) end
 end
 
