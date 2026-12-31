@@ -11,3 +11,22 @@ koreader/settings/
 koreader/cache/
 koreader/history/
 koreader/settings.reader.lua
+
+# Keep device exports, local configuration and credentials out of Git.
+/documents/*
+!/documents/ReadingRoom.sh
+/koreader/*
+!/koreader/plugins/
+/koreader/plugins/*
+!/koreader/plugins/readingroom.koplugin/
+*.sdr/
+*.pem
+*.key
+*.opml
+*.epub
+*.mobi
+*.azw*
+*.kfx
+*.crash
+*.log.*
+*.local.lua
