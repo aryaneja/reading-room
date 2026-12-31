@@ -2,6 +2,7 @@ const find = selector => document.querySelector(selector)
 const canvas=find('canvas'), ctx=canvas.getContext('2d'), paper=find('#screen')
 const device=find('#device'), page=find('#page'), message=find('#message'), zoom=find('#zoom')
 const scene=find('#scene')
+const choices=find("#choices")
 const inline=document.documentElement.classList.contains('inline')
 const shadow=page.attachShadow({mode:'open'})
 const images=new Map()
@@ -32,6 +33,21 @@ function fitText(text,max){
 }
 const preferences=new Map()
 const host={
+  dialog(title,labels){
+    choices.replaceChildren()
+    if(title){
+      const heading=document.createElement('strong')
+      heading.textContent=title
+      choices.append(heading)
+    }
+    labels.split('\n').forEach((label,i)=>{
+      const button=document.createElement('button')
+      button.textContent=label
+      button.onclick=()=>run('choose',i+1)
+      choices.append(button)
+    })
+    choices.hidden=false
+  },
   hasFont(name){
     // Browser font APIs can report success even for a fallback family.
     // Check that this specific face wins over two different fallbacks.
@@ -77,13 +93,18 @@ const host={
     if(images.has(name)) ctx.drawImage(images.get(name),x,y,w,h)
     else {
       const paths={'chevron.left':'M15 5L8 12L15 19','chevron.right':'M9 5L16 12L9 19',
-        home:'M2 11L12 2L22 11M5 9V22H10V14H14V22H19V9'}
+        'appbar.menu':'M3 5H21M3 12H21M3 19H21',
+        'chevron.first':'M12 5L5 12L12 19M20 5L13 12L20 19',
+        'chevron.last':'M4 5L11 12L4 19M12 5L19 12L12 19',
+        'star.empty':'M12 2L15 8.5L22 9.2L16.8 14.1L18.3 21L12 17.5L5.7 21L7.2 14.1L2 9.2L9 8.5Z'}
       ctx.translate(x,y)
       ctx.scale(w/24,h/24)
       ctx.lineWidth=1.8
       ctx.lineJoin='round'
       ctx.strokeStyle='#111'
-      ctx.stroke(new Path2D(paths[name]))
+      const path=new Path2D(paths[name==='star.full'?'star.empty':name])
+      if(name==='star.full'){ctx.fillStyle='#111';ctx.fill(path)}
+      ctx.stroke(path)
     }
     ctx.restore()
   },
@@ -119,18 +140,19 @@ function resize(){
 function run(action,...args){
   if(!dispatch) return
   page.style.display='none'
+  choices.hidden=true
   try{
     const view=dispatch(action,...args)
     paper.dataset.view=view
     scene.value=view
-    find('#status').textContent='Paperwhite · '+canvas.width+' × '+canvas.height+' · Sample data'
+    find('#status').textContent=canvas.width+' × '+canvas.height+' · Sample'
   }catch(error){
     message.textContent=String(error)
     console.error(error)
   }
 }
 let bootRoom
-function reset(view='home'){
+function reset(view='news'){
   message.textContent=''
   canvas.width=angle?1680:1264
   canvas.height=angle?1264:1680
@@ -146,7 +168,7 @@ function point(e){
 let pressedAt
 paper.oncontextmenu=e=>e.preventDefault()
 paper.onpointerdown=e=>{
-  if(e.button!==0)return
+  if(e.button!==0||choices.contains(e.target))return
   pressedAt=e.timeStamp
   start=point(e)
   paper.setPointerCapture(e.pointerId)
@@ -182,7 +204,7 @@ async function boot(){
     }),
     ...['400','700'].flatMap(weight=>['rrsans','rrserif'].map(face=>document.fonts.load(weight+' 24px '+face)))
   ])
-  reset(location.hash.slice(1)||'home')
+  reset(location.hash.slice(1)||'news')
   scene.onchange=()=>{
     const view=scene.value
     if(!inline) location.hash=view
@@ -191,7 +213,7 @@ async function boot(){
   }
   find('#reset').onclick=()=>{
     preferences.clear()
-    if(!inline) location.hash='home'
+    if(!inline) location.hash='news'
     reset()
   }
   find('#rotate').onclick=()=>{angle=!angle;reset(scene.value)}

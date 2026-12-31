@@ -97,7 +97,7 @@ function client:markStoryAsRead(_,story)
     return true,{}
 end
 -- Reuse the sample issue for saved articles. No account or network access.
-local saved={stars={[2]=true,[5]=true,[10]=true},progress={[2]=.34,[4]=.68}}
+local saved={archived={[14]=true,[15]=true},deleted={},stars={[2]=true,[5]=true,[10]=true},progress={[2]=.34,[4]=.68}}
 client.instapaper=saved
 function saved:isLoggedIn() return true end
 function saved:usesV2() return true end
@@ -108,9 +108,9 @@ function saved:apiListBookmarks(folder,limit,offset)
     local domains={"waypoints.example","booknotes.example","thecitydesk.example","atlas.example"}
     local list={}
     for i,subject in ipairs(subjects) do
-        if (folder=="unread" and i<14) or (folder=="starred" and self.stars[i])
-            or (folder=="archive" and i>=14) or (folder=="long" and i%2==0)
-            or (folder=="travel" and (i==1 or i==8 or i==10)) or (folder=="design" and i%3==0) then
+        if not self.deleted[i] and ((folder=="unread" and not self.archived[i]) or (folder=="starred" and self.stars[i])
+            or (folder=="archive" and self.archived[i]) or (folder=="long" and i%2==0)
+            or (folder=="travel" and (i==1 or i==8 or i==10)) or (folder=="design" and i%3==0)) then
             table.insert(list,{bookmark_id=i,title=subject[1],description=subject[2],progress=self.progress[i],
                 author=authors[(i-1)%#authors+1],url="https://"..domains[(i-1)%#domains+1].."/"..i,
                 time=os.time()-i*i*870,starred=self.stars[i] and "1" or "0"})
@@ -125,8 +125,10 @@ function saved:apiGetArticleHtml(b)
     return "<html><head><title>Sample</title></head><body>"..body..continuation.."</body></html>"
 end
 function saved:apiBookmarkAction(action,id)
-    assert(action=="star")
-    self.stars[id]=true
+    if action=="archive" then self.archived[id]=true
+    elseif action=="delete" then self.deleted[id]=true
+    elseif action=="star" then self.stars[id]=true
+    else return false end
     return true
 end
 function saved:queueReadingProgress(id,value) self.progress[id]=value end

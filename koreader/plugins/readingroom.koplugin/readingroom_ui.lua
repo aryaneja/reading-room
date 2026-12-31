@@ -1,4 +1,4 @@
--- Shared layout and touch targets for all three Reading Room screens.
+-- Shared layout and touch targets for both article lists.
 local Icon = require("ui/widget/iconwidget")
 local UI = require("ui/uimanager")
 local Input = require("ui/widget/container/inputcontainer")
@@ -19,7 +19,8 @@ function View:init()
     self.scale = math.min(self.dimen.w/1000, self.dimen.h/880)
     self.w, self.h = self.dimen.w/self.scale, self.dimen.h/self.scale
     self.split = math.min(425,round(self.w*0.34))
-    self.body = self.h-220
+    self.start = self.section=="instapaper" and 80 or 148
+    self.body = self.h-self.start-72
     self.sourceSize = math.max(4,math.floor(self.body/64))
     self.pageSize = math.max(3,math.floor(self.body/122))
     self.hits,self.wraps={},{}
@@ -136,31 +137,23 @@ function View:header(bb)
     self.hits={}
     rect(0,0,w,self.h,white)
     rect(0,78,w,2,black)
-    local function tab(id,title,x,span,name,size)
+    icon("appbar.menu",54,39,42)
+    self:hit(0,0,112,78,function() self.owner:menu(self) end)
+    local function tab(id,title,center,size)
         local active=self.section==id
-        local left=x+span/2-size/2
-        icon(name,left+18,39,36,false,not name and self.owner.path.."/"..id..".png" or nil)
+        local left=center-size/2
+        icon(nil,left+18,39,36,false,self.owner.path.."/"..id..".png")
         text(title,active and "NotoSerif-Bold.ttf" or "NotoSerif-Regular.ttf",
-            27,left+50,38,span-59,nil,active and black or gray)
+            27,left+50,38,size-28,nil,active and black or gray)
         if active then rect(left-6,73,size+12,6,black) end
-        self:hit(x,0,span,78,function()
-            if active then return end
-            if self.section~="home" then self:close() end
-            if id~="home" then self.owner:openSection(id) end
+        self:hit(center-150,0,300,78,function()
+            if not active then self.owner:openSection(id,nil,self) end
         end)
     end
-    tab("home","Home",0,w*.2,"home",133)
-    tab("newsblur","NewsBlur",w*.2,w*.28,nil,186)
-    tab("instapaper","Instapaper",w*.48,w*.3,nil,208)
-    if self.refresh then
-        icon(nil,w-44,39,36,false,self.owner.path.."/reload.svg")
-        text("Refresh","tfont",22,w-73,39,130,"right")
-        self:hit(w*.78,0,w*.22,78,function() self:refresh() end)
-    else
-        local power=require("device"):getPowerDevice()
-        local charge=power and power:getCapacity()
-        text(os.date("%H:%M")..(charge and "   ·   "..charge.."%" or ""),"cfont",21,w-28,39,w*.22-28,"right",gray)
-    end
+    tab("newsblur","NewsBlur",w/2-150,186)
+    tab("instapaper","Instapaper",w/2+150,208)
+    icon(nil,w-54,39,39,false,self.owner.path.."/reload.svg")
+    self:hit(w-112,0,112,78,function() self:refresh() end)
     return text,rect,icon
 end
 
@@ -170,7 +163,7 @@ function View:headline(text,rect,row,index,source,stamp,title,snippet,unread)
     local col=self.split
     local x,area=col+22,self.w-col-46
     local height=self.body/self.pageSize
-    local top=148+(row-1)*height
+    local top=self.start+(row-1)*height
     local stampWidth=unread==nil and 165 or 112
     if unread then rect(x,top+height*.15-5,10,10,black) end
     text(source,"tfont",18,x+(unread and 19 or 0),top+height*.15,area-stampWidth-23,nil,gray)
@@ -189,19 +182,24 @@ function View:footer(text,rect,icon,leftPage,sourcePages,rightPage,more)
     rect(0,foot,w,2,black)
     local function pager(left,origin,span,page,total,hasNext)
         local cy=foot+36
-        local label=total and (page.." / "..total) or ("Page "..page)
+        local label=total and (page.." / "..total) or tostring(page)
         icon("chevron.left",origin+span*.16,cy,40,page<=1)
         text(label,"cfont",21,origin+span*.5,cy,span*.4,"center",gray)
         icon("chevron.right",origin+span*.84,cy,40,not hasNext)
         self:hit(origin,foot,span/2,100,function() self:page(left,-1) end)
         self:hit(origin+span/2,foot,span/2,100,function() self:page(left,1) end)
     end
-    if sourcePages>1 then
+    if self.status and #self.state.stories>0 then
+        text(self.status,"cfont",21,col/2,foot+36,col-20,"center",gray)
+    elseif sourcePages>1 then
         pager(true,0,col,leftPage,sourcePages,leftPage<sourcePages)
-    else
-        text("Hold a headline for options","cfont",19,col/2,foot+36,col-24,"center",gray)
     end
-    pager(false,col,w-col,rightPage,nil,more)
+    local s=self.state
+    local total=s.total or (not s.more and #s.stories or nil)
+    local pages=total and math.ceil(total/self.pageSize)
+    if more or rightPage>1 then
+        pager(false,col,w-col,rightPage,pages,more)
+    end
 end
 
 View.age=age

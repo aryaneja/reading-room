@@ -60,18 +60,27 @@ function UI:show(w)
     if w.text then host:notice(w.text) else table.insert(stack,w) end
 end
 function UI:close(w)
-    if #stack<=2 then return onlyKindle() end
-    assert(table.remove(stack)==w)
+    if #stack==2 then return onlyKindle() end
+    for i=#stack,2,-1 do
+        if stack[i]==w then table.remove(stack,i); break end
+    end
     if w.onCloseWidget then w:onCloseWidget() end
 end
 mod["ui/uimanager"]=UI
 mod["ui/widget/infomessage"]=Widget
+mod["ui/widget/buttondialog"]=Widget
 mod.logger={warn=function(msg,err) error(msg.." "..tostring(err)) end}
 mod["ui/network/manager"]={runWhenConnected=immediate}
 mod["socket.url"]={escape=function(s)return s end}
 mod.util={fixUtf8=function(s)return s end,htmlEntitiesToUtf8=function(s)return s end,
     htmlEscape=function(s)return (s:gsub("&","&amp;"):gsub("<","&lt;")) end}
-mod.rssreader_menu=Widget:extend{createStoryLongPressMenu=onlyKindle}
+mod.rssreader_menu=Widget:extend{}
+function mod.rssreader_menu:handleStoryAction(_,_,action,story,ctx)
+    local read=action=="mark_read"
+    story.read=read
+    client.read[story.story_hash]=read
+    self:_updateStoryEntry(ctx,{story},1)
+end
 mod.rssreader_menu_utils={
     isUnread=function(s)return not s.read end,
     setStoryReadState=function(s,v)s.read=v end,
@@ -97,9 +106,6 @@ mod.rssreader_html_resources={
     end,cleanupAssets=noop,
 }
 mod["libs/libkoreader-lfs"]={attributes=function()return "file"end}
-mod["ui/widget/booklist"]={getBookInfo=function()return {percent_finished=.42}end}
-mod.readhistory={hist={{file="A Room with a View.epub"},{file="On the Art of Walking.epub"},{file="The Time Machine.epub"}}}
-mod["apps/reader/readerui"]={showReader=onlyKindle}
 G_reader_settings={
     readSetting=function(t,k)
         if host.preference then return host:preference(k) end
@@ -112,10 +118,7 @@ G_reader_settings={
 os.getenv=noop
 client.instapaper.adoptApiState=noop
 client.instapaper.backgroundSync=noop
-function client.instapaper:showArticleActions()
-    host:notice("On Kindle, this menu offers Download, Open, Archive, Star and Delete.")
-end
-local ui={history={onShowHist=onlyKindle},bookinfo={},onClose=onlyKindle,
+local ui={onClose=onlyKindle,
     instapaper=client.instapaper,
     rssreader={onRSSReaderOffline=onlyKindle,openAccount=onlyKindle,accounts={
         getNewsBlurClient=function()return client end,
@@ -123,16 +126,14 @@ local ui={history={onShowHist=onlyKindle},bookinfo={},onClose=onlyKindle,
     }}}
 UI:show(ui)
 local room=require("main"):new{ui=ui,path="."}
-room:showHome()
-if start=="instapaper" or start=="saved" then
-    local browser=room:openSection("instapaper")
-    if start=="saved" then browser:article(1) end
-elseif start~="home" then
-    room:openSection("newsblur")
-end
+room:start((start=="instapaper" or start=="saved") and "instapaper" or "newsblur")
+if start=="saved" then stack[#stack]:article(1) end
 return function(_,action,x,y,direction)
     local w=stack[#stack]
-    if action=="article" or action=="full" then
+    if w.buttons then
+        if action=="choose" and w.buttons[x] then w.buttons[x][1].callback()
+        elseif action=="back" or action=="tap" then UI:close(w) end
+    elseif action=="article" or action=="full" then
         w:article(1)
         if action=="full" then stack[#stack]:fullText() end
     elseif action=="back" and w.options then w:toggleOptions()
@@ -141,10 +142,17 @@ return function(_,action,x,y,direction)
         w:onGesture{ges=action,pos={x=x,y=y},direction=direction}
     end
     w=stack[#stack]
+    if w.buttons then
+        if host.dialog then
+            local labels={}
+            for _,row in ipairs(w.buttons) do table.insert(labels,row[1].text) end
+            host:dialog(w.title or "",table.concat(labels,"\n"))
+        end
+        w=stack[#stack-1]
+    end
     w:paintTo(bb)
     if w.box and w.browser.section=="instapaper" then return "saved" end
     if w.section=="instapaper" then return "instapaper" end
     if w.box then return w.mode=="full" and "full" or "article" end
-    if w.state then return "news" end
-    return "home"
+    return "news"
 end

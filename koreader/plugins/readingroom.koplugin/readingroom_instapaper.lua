@@ -169,26 +169,45 @@ end
 
 function Browser:actions(story,reader)
     if not current(self.plugin,self.cache) then return end
-    local function dismiss()
-        if reader then reader:close() end
-    end
-    self.plugin:showArticleActions(story.bookmark,{
-        close_callback=function() dismiss(); self:close() end,
-        refreshList=function()
-            dismiss()
+    local b=story.bookmark
+    local function apply(action)
+        if not current(self.plugin,self.cache) then return end
+        self:load(action=="delete" and "Deleting…" or "Archiving…",reader,function(api)
+            return api:apiBookmarkAction(action,b.bookmark_id)
+        end,function()
+            if reader then
+                if action=="delete" then reader.moved=false end
+                reader:close()
+            end
             self.cache.lists={}
+            self.state={id=self.state.id,stories={},rightPage=1}
             self:refresh()
-        end,
-    },self.state.id)
+        end)
+    end
+    local rows={}
+    if not reader and tonumber(b.starred)~=1 then
+        table.insert(rows,{"Star",function() self:star(story) end})
+    end
+    if self.state.id~="archive" then
+        table.insert(rows,{"Archive",function() apply("archive") end})
+    end
+    table.insert(rows,{"Delete…",function()
+        self.owner:choices("Delete from Instapaper?",{{"Cancel"},{"Delete",function() apply("delete") end}})
+    end})
+    self.owner:choices(story.story_title,rows)
 end
 
-function Browser:star(reader)
-    local bookmark=reader.story.bookmark
+function Browser:star(story,reader)
+    local bookmark=story.bookmark
     if tonumber(bookmark.starred)==1 then return end
     self:load("Starring…",reader,function(api)
         return api:apiBookmarkAction("star",bookmark.bookmark_id)
     end,function()
-        bookmark.starred="1"
+        for _,list in pairs(self.cache.lists) do
+            for _,other in ipairs(list.stories) do
+                if other.bookmark.bookmark_id==bookmark.bookmark_id then other.bookmark.starred="1" end
+            end
+        end
         self.cache.lists.starred=nil
     end)
 end
@@ -228,7 +247,7 @@ function Browser:article(i,held,previous)
             return require("readingroom_article").open(self,story,story.source,View.painter,i,previous)
         end)
         story.story_content=nil
-        if not ok or not opened then return notice("Couldn’t open this article. Hold its title for download options.") end
+        if not ok or not opened then return notice("Couldn’t open this article.") end
         self.state.rightPage=math.ceil(i/self.pageSize)
         self.owner:remember(self,story,i)
     end
@@ -250,31 +269,29 @@ function Browser:draw(bb)
     local text,rect,icon=self:header(bb)
     local w,col,s=self.w,self.split,self.state
     local rows={builtins[1],builtins[2],builtins[3]}
-    rows[4]={text="Folders"}
-    for _,f in ipairs(self.cache.folders or {}) do table.insert(rows,f) end
-    if #rows==4 then
-        rows[5]={text=self.gettingFolders and "Loading…" or self.cache.folders and "No folders" or "Load folders"}
+    if not self.cache.folders or #self.cache.folders>0 then
+        rows[4]={text="Folders"}
+        for _,f in ipairs(self.cache.folders or {}) do table.insert(rows,f) end
+        if not self.cache.folders then rows[5]={text=self.gettingFolders and "Loading…" or "Load folders"} end
     end
     self.pages=math.ceil(#rows/self.sourceSize)
     self.leftPage=math.min(self.pages,self.leftPage)
     rect(col,80,2,self.h-80,black)
-    rect(0,146,w,2,black)
-    text("Collections","NotoSerif-Bold.ttf",23,18,112,col-32)
-    local name="Saved articles"
     local rowH=self.body/self.sourceSize
     for i,node in ipairs(rows) do
         local active=node.value==s.id
-        if active then name=node.text end
         local row=i-1-(self.leftPage-1)*self.sourceSize
         if row>=0 and row<self.sourceSize then
-            local y=148+row*rowH
+            local y=self.start+row*rowH
             if active then rect(0,y,col,rowH,black) end
             if i==4 then
                 text(node.text,"NotoSerif-Bold.ttf",23,18,y+rowH/2,col-32)
                 rect(0,y+rowH-2,col,2,black)
             else
-                text(node.text,active and "tfont" or "cfont",23,20,y+rowH/2,col-40,nil,
-                    active and white or node.value and black or gray)
+                local count=active and s.total
+                text(node.text,active and "tfont" or "cfont",23,20,y+rowH/2,col-(count and 100 or 40),nil,
+                    active and white or node.value and black or gray,true)
+                if count then text(tostring(count),"tfont",19,col-16,y+rowH/2,70,"right",white) end
                 if not active then rect(0,y+rowH-1,col,1,light) end
                 self:hit(0,y,col,rowH,function()
                     if node.value then self:select(node.value)
@@ -284,10 +301,8 @@ function Browser:draw(bb)
         end
     end
     local x,area=col+22,w-col-46
-    text(name,"NotoSerif-Bold.ttf",24,x,112,area-165)
-    text(self.status or tostring(s.total or #s.stories),"cfont",21,w-24,112,160,"right",gray)
     if #s.stories==0 then
-        text(self.status or (s.updated and "No articles here" or "Tap Refresh to try again"),
+        text(self.status or (s.updated and "No articles here" or "Refresh to retry"),
             "NotoSerif-Regular.ttf",30,x+area/2,self.h/2,area,"center",gray)
     end
     for row=1,self.pageSize do
@@ -308,14 +323,15 @@ function Browser:paintTo(bb)
     local ok,err=pcall(self.draw,self,bb)
     if not ok then
         require("logger").warn("Reading Room: Instapaper layout failed",err)
-        UI:nextTick(function() self:close(); notice("Instapaper view unavailable. Open Instapaper under Files.") end)
+        UI:nextTick(function() self:close(); notice("Instapaper view unavailable. Try again in KOReader.") end)
     end
 end
 
 function Saved.show(owner,plugin,folder)
     if not plugin.isLoggedIn or not plugin:isLoggedIn() or not plugin.apiGetArticleHtml then
         plugin._readingRoom=nil
-        return plugin:onInstapaperUnread()
+        plugin:onInstapaperUnread()
+        return
     end
     if not plugin._readingRoom or not current(plugin,plugin._readingRoom) then
         plugin._readingRoom={token=plugin.oauth_token,lists={},bodies={}}

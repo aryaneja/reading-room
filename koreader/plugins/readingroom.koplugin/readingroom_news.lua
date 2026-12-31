@@ -162,7 +162,7 @@ function Browser:online(label, action)
         self.loading = nil
         if not ok then
             logger.warn("Reading Room: request failed",err)
-            notify("Couldn't load NewsBlur. Tap Refresh to try again.")
+            notify("Couldn’t load NewsBlur. Try refreshing.")
         end
         self:invalidate()
     end)
@@ -289,7 +289,7 @@ function Browser:fetchBatch(advance,reader)
                 if not ok or not result then
                     s.failed=true
                     self:invalidate()
-                    return notify(waiting and "Couldn’t load the next story. Tap Next story to retry."
+                    return notify(waiting and "Couldn’t load the next story."
                         or "Couldn’t load stories. Check Wi-Fi and tap Retry.")
                 end
                 s.failed=nil
@@ -320,7 +320,7 @@ function Browser:fetchBatch(advance,reader)
                 s.more=#s.stories>before and more
                 if waiting and UI:isWidgetShown(waiting) then
                     if s.stories[waiting.index+1] then
-                        self:article(waiting.index+1,false,false,waiting)
+                        self:article(waiting.index+1,false,waiting)
                     else
                         notify("End of stories")
                     end
@@ -402,30 +402,29 @@ function Browser:adjacent(reader,step)
     local target=reader.index+step
     if reader.busy or reader.closed or s.stories[reader.index]~=reader.story then return end
     if s.stories[target] then
-        self:article(target,false,false,reader)
+        self:article(target,false,reader)
     elseif step>0 and s.more then
         if self.pending then self:waitForNext(reader)
         else self:fetchBatch(nil,reader) end
     end
 end
 
-local saved
-function Browser:article(i, hold, asDocument, previous)
+function Browser:article(i, hold, previous)
     local s = self.state
     local stories = s.stories
     local story = stories[i]
     if not story then return end
-    local ctx = {feed_type="newsblur", account=self.account,client=self.client,
-        refresh=function() self:invalidate() end}
-    if s.id~=aggregate then ctx.feed_id=s.id end
-    saved = s
-    local b = self.builder
-    if asDocument then
-        b:openStoryDocument(stories,i,ctx)
-    elseif hold then
-        b:createStoryLongPressMenu(stories,i,ctx,function()
-            b:showStory(stories,i,nil,nil,nil,ctx)
-        end)
+    if hold then
+        local ctx = {feed_type="newsblur", account=self.account,client=self.client,
+            refresh=function() self:invalidate() end}
+        if s.id~=aggregate then ctx.feed_id=s.id end
+        local unread=utils.isUnread(story)
+        self.owner:choices(story.story_title,{
+            {"Read",function() self:article(i) end},
+            {unread and "Mark as read" or "Mark as unread",function()
+                self.builder:handleStoryAction(stories,i,unread and "mark_read" or "mark_unread",story,ctx)
+            end},
+        })
     else
         local feed=s.feeds[tostring(story.story_feed_id or story.feed_id or s.id)]
         local ok,opened=pcall(function()
@@ -436,11 +435,8 @@ function Browser:article(i, hold, asDocument, previous)
             s.rightPage=math.ceil(i/self.pageSize)
             self:markRead(story)
             self.owner:remember(self,story,i)
-        elseif previous then
-            notify("Couldn’t open that story.")
         else
-            logger.warn("Reading Room: using RSS Reader preview")
-            b:createTapCallback(stories,i,ctx)()
+            notify("Couldn’t open that story.")
         end
     end
 end
@@ -449,54 +445,50 @@ function Browser:draw(bb)
     local text,rect,icon=self:header(bb)
     local w,h,col=self.w,self.h,self.split
     local s=self.state
-    local start=148
+    local start=self.start
     if not s then
-        text(self.loading or "Tap Refresh to load publishers.","cfont",31,w/2,h/2,w-80,"center",gray)
+        text(self.loading or "Refresh to load publishers.","cfont",31,w/2,h/2,w-80,"center",gray)
         return
     end
     rect(col,80,2,h-80,black)
     rect(0,start-2,w,2,black)
     text("Publishers","NotoSerif-Bold.ttf",23,16,112,col-182)
-    local function sourceTab(name,unread,start,width)
-        local active=self.unreadSources==unread
-        text(name,active and "tfont" or "cfont",20,start+width/2,112,width-10,"center",active and black or gray)
-        if active then rect(start+10,141,width-20,5,black) end
-        self:hit(start,80,width,66,function()
-            if active then return end
-            self.unreadSources=unread
-            G_reader_settings:saveSetting(sourceSetting,unread)
-            s.leftPage=1
-            self:visibleSources()
-            for i,item in ipairs(self.rows) do
-                if item.node.id==s.id then
-                    s.leftPage=math.ceil(i/self.sourceSize)
-                    break
-                end
-            end
-            self:invalidate()
-        end)
+    local function filters(right,unread,select)
+        local function option(label,value,left,width)
+            local active=unread==value
+            text(label,active and "tfont" or "cfont",20,left+width/2,112,width-10,"center",active and black or gray)
+            if active then rect(left+10,141,width-20,5,black) end
+            self:hit(left,80,width,66,function() if not active then select(value) end end)
+        end
+        option("Unread",true,right-164,100)
+        option("All",false,right-64,64)
     end
-    sourceTab("Unread",true,col-164,100)
-    sourceTab("All",false,col-64,64)
+    filters(col,self.unreadSources,function(unread)
+        self.unreadSources=unread
+        G_reader_settings:saveSetting(sourceSetting,unread)
+        s.leftPage=1
+        self:visibleSources()
+        for i,item in ipairs(self.rows) do
+            if item.node.id==s.id then
+                s.leftPage=math.ceil(i/self.sourceSize)
+                break
+            end
+        end
+        self:invalidate()
+    end)
     if self.unreadSources and #self.rows==1 then
         text("No unread publishers","cfont",21,col/2,start+130,col-28,"center",gray)
     end
     local x=col+22
     local area=w-x-24
-    local function tab(title,filter,offset,span)
-        local active=s.filter==filter
-        text(title,active and "tfont" or "cfont",23,x+offset,112,span-14,nil,active and black or gray)
-        if active then rect(x+offset,141,span-32,5,black) end
-        self:hit(x+offset-10,80,span,66,function()
-            if s.id and not active then self:select(s.feeds[s.id],filter) end
-        end)
-    end
-    tab("Unread","unread",0,120)
-    tab("All stories","all",120,145)
+    filters(w,s.filter=="unread",function(unread)
+        if s.id then self:select(s.feeds[s.id],unread and "unread" or "all") end
+    end)
     local status=self.loading or self.pending or (s.failed and "Retry")
-    if not status and s.id and s.id~=aggregate then status=s.feeds[s.id].title end
-    if status then text(status,"cfont",20,w-24,112,area-268,"right",gray) end
-    if s.failed and not self.pending then self:hit(w-190,80,190,66,function() self:fetchBatch(s.apiPage>0 and s.rightPage or nil) end) end
+    local title=s.id and s.feeds[s.id].title or ""
+    if s.id==aggregate then title=s.filter=="all" and "All stories" or "All unread" end
+    text(status or title,status and "cfont" or "NotoSerif-Bold.ttf",23,x,112,area-158,nil,status and gray or black)
+    if s.failed and not self.pending then self:hit(col,80,190,66,function() self:fetchBatch(s.apiPage>0 and s.rightPage or nil) end) end
 
     local leftH=self.body/self.sourceSize
     for row=1,self.sourceSize do
@@ -525,12 +517,9 @@ function Browser:draw(bb)
     end
 
     if #s.stories==0 then
-        local message=self.pending or not s.id and "No subscriptions" or s.failed and "Unable to load stories"
+        local message=self.pending and "" or not s.id and "No subscriptions" or s.failed and "Unable to load stories"
             or s.filter=="unread" and "You’re caught up" or "No stories here"
         text(message,"NotoSerif-Regular.ttf",34,x+area/2,h/2,area,"center")
-        if s.filter=="unread" and not self.pending and not s.failed then
-            text("Tap All stories to read older articles.","cfont",25,x+area/2,h/2+62,area,"center",gray)
-        end
     end
     for row=1,self.pageSize do
         local idx=(s.rightPage-1)*self.pageSize+row
@@ -539,9 +528,7 @@ function Browser:draw(bb)
         local unread=utils.isUnread(story)
         local feed=s.feeds[tostring(story.story_feed_id or story.feed_id or s.id)]
         local source=feed and feed.title or story.feed_title or s.feeds[s.id].title
-        if s.id~=aggregate and type(story.author)=="string" and clean(story.author)~="" then
-            source=story.author
-        end
+        if s.id~=aggregate then source=type(story.author)=="string" and story.author or "" end
         local title=utils.replaceRightSingleQuoteEntities(story.story_title or story.title or "Untitled story")
         if story._roomSnippet==nil then
             local raw=story.story_content or story.content
@@ -560,7 +547,7 @@ function Browser:paintTo(bb)
         logger.warn("Reading Room: news layout failed",err)
         UI:nextTick(function()
             self:close()
-            notify("News view unavailable. Use All feeds for the original browser.")
+            notify("NewsBlur unavailable.")
         end)
     end
 end
@@ -578,46 +565,4 @@ function News.show(owner,account,state)
     return browser
 end
 
--- The native reader replaces FileManager when a full article opens. Restore
--- only matching stories, leaving other RSS accounts and ordinary books alone.
-function News.attachReader(ui)
-    local state=saved
-    if not state or not ui.rssreader then return end
-    saved=nil
-    local back=require("rssreader_reader_return")
-    if not back.isArticle(ui.document.file) then return end
-    local key=back.getArticleStoryKey()
-    if not key or not state.seen[key] then return end
-    local rss=ui.rssreader
-    local original=rss.openAccountList
-    local function restore(nextIndex)
-        if not back.closeArticle(rss) then return end
-        local fm=require("apps/filemanager/filemanager").instance
-        if not fm or not fm.readingroom or not fm.rssreader then return end
-        fm.readingroom:showHome()
-        for _,account in ipairs(fm.rssreader.accounts:getAccounts()) do
-            if account.type=="newsblur" then
-                local browser=News.show(fm.readingroom,account,state)
-                if browser and nextIndex then
-                    state.rightPage=math.ceil(nextIndex/browser.pageSize)
-                    browser:article(nextIndex,false,true)
-                end
-                break
-            end
-        end
-    end
-    rss.openAccountList=function(instance,opts)
-        if opts and opts.force_restore then return restore() end
-        return original(instance,opts)
-    end
-    rss.openAdjacentArticle=function(_,onlyUnread)
-        local matched=false
-        for i,story in ipairs(state.stories) do
-            if matched and (not onlyUnread or utils.isUnread(story)) then return restore(i) end
-            if utils.storyUniqueKey(story)==key then matched=true end
-        end
-        restore()
-        notify("End of this page. Use Next for more stories.")
-    end
-end
 return News

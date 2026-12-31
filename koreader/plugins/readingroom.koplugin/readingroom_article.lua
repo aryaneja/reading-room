@@ -235,7 +235,7 @@ end
 
 function Reader:images()
     local part=self.parts[self.mode]
-    if part.count==0 then return notice("No linked images in this version.") end
+    if part.count==0 then return end
     if self.downloading then return notice("Images are downloading in the background.") end
     if part.loaded<part.count then
         Network:runWhenConnected(function() self:loadImages(true) end)
@@ -341,7 +341,7 @@ function Reader:onGesture(g)
             end
             if y>92 and y<=92+panelHeight then return end
             self:toggleOptions()
-            if self.options or (y<=92 and x>=self.w-195) or (y>92 and y<self.h-76) then return end
+            if self.options or (y<=92 and x>=self.w*.81) or (y>92 and y<self.h-76) then return end
         end
         if g.ges=="swipe" then
             if g.direction=="west" or g.direction=="north" then self:turn(1)
@@ -353,14 +353,14 @@ function Reader:onGesture(g)
                 return self:turn(x<self.w/2 and -1 or 1)
             end
             if y>92 then return self:turn(x<self.w*.36 and -1 or 1) end
-            if x<205 then return self:close() end
+            if x<self.w*.18 then return self:close() end
             if self.busy then return end
-            if x>=self.w-195 then self:toggleOptions()
-            elseif x>=self.w-422 then self:images()
+            if x>=self.w*.81 then self:toggleOptions()
+            elseif x>=self.w*.59 then self:images()
             elseif self.browser.section=="instapaper" then
-                if x>=self.w*.4-19 then self.browser:actions(self.story,self)
-                else self.browser:star(self) end
-            elseif x>=self.w*.4-19 then self:fullText()
+                if x>=self.w*.38 then self.browser:actions(self.story,self)
+                else self.browser:star(self.story,self) end
+            elseif x>=self.w*.38 then self:fullText()
             elseif self.mode~="feed" then self:showMode("feed") end
         end
     end)
@@ -371,9 +371,7 @@ function Reader:draw(bb)
     local text,rect,icon=self.painter(bb,self.scale)
     local w,h,box=self.w,self.h,self.box
     rect(0,0,w,h,white)
-    icon("chevron.left",39,45,46)
-    text("Stories","tfont",25,71,45,129)
-    rect(201,23,2,44,light)
+    icon("chevron.left",54,45,46)
     local function tab(mode,label,x,width)
         local active=self.mode==mode
         text(label,active and "tfont" or "cfont",25,x,45,width,"center",active and black or gray)
@@ -381,22 +379,21 @@ function Reader:draw(bb)
     end
     if self.browser.section=="instapaper" then
         local starred=tonumber(self.story.bookmark.starred)==1
-        text(starred and "Starred" or "Star","tfont",25,w*.4-94,45,145,"center",starred and gray or black)
-        text("More","tfont",25,w*.4+70,45,152,"center")
+        icon(starred and "star.full" or "star.empty",w*.28,45,42)
+        for dot=-1,1 do rect(w*.48+dot*14-4,41,8,8,black) end
     else
-        tab("feed","Feed",w*.4-94,112)
-        tab("full","Full text",w*.4+70,152)
+        tab("feed","Feed",w*.28,112)
+        tab("full","Full text",w*.48,152)
     end
     local part=self.parts[self.mode]
-    local n=part.count
-    local label=n==0 and "Images" or part.loaded==n and "Images "..n
-        or self.downloading and "Loading…" or "Retry "..(n-part.loaded)
-    icon(nil,w-382,45,37,n==0,self.browser.owner.path.."/picture.svg")
-    text(label,"tfont",22,w-352,45,148,nil,n>0 and black or light)
-    if self.pictures then rect(w-400,84,186,6,black) end
-    rect(w-196,23,2,44,light)
-    text(self.options and "Done" or "Aa","NotoSerif-Bold.ttf",31,w-101,45,164,"center")
-    if self.options then rect(w-158,84,114,6,black) end
+    if part.count>0 then
+        local pending=part.count-part.loaded
+        local label=pending>0 and (self.downloading and "…" or "Retry") or tostring(part.count)
+        icon(nil,w*.70-25,45,37,false,self.browser.owner.path.."/picture.svg")
+        text(label,"tfont",22,w*.70+3,45,w*.10,nil,black)
+        if self.pictures then rect(w*.70-53,84,106,6,black) end
+    end
+    text(self.options and "Done" or "Aa","NotoSerif-Bold.ttf",31,w-69,45,132,"center")
     rect(0,90,w,2,black)
     if self.options then self:drawOptions(text,rect) end
     box:paintTo(bb,self.margin,self.top)
@@ -405,15 +402,13 @@ function Reader:draw(bb)
     local s=self.browser.state
     local prev=self.index>1 and not self.busy
     local nextStory=(self.index<#s.stories or s.more) and not self.busy
-    icon("chevron.left",39,h-36,38,not prev)
-    text("Previous story","tfont",22,69,h-36,w*.29-78,nil,prev and black or light)
-    icon("chevron.right",w-39,h-36,38,not nextStory)
-    text("Next story","tfont",22,w-69,h-36,w*.29-78,"right",nextStory and black or light)
+    icon("chevron.first",66,h-36,42,not prev)
+    icon("chevron.last",w-66,h-36,42,not nextStory)
     if not self.busy then
         icon("chevron.left",w*.34,h-36,32,box.page_number<=1)
         icon("chevron.right",w*.66,h-36,32,box.page_number>=box.page_count)
     end
-    local status=self.busy or ("Page "..box.page_number.." of "..box.page_count)
+    local status=self.busy or (box.page_number.." / "..box.page_count)
     text(status,"cfont",22,w/2,h-37,self.busy and w*.4 or w*.27,"center",gray)
 end
 
@@ -421,7 +416,7 @@ function Reader:paintTo(bb)
     if not pcall(self.draw,self,bb) then
         UI:nextTick(function()
             self:close()
-            notice("Couldn’t draw this page. Hold the headline for RSS Reader options.")
+            notice("Couldn’t display this article.")
         end)
     end
 end

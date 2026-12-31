@@ -4,14 +4,15 @@ import {source, modules} from './source.mjs'
 
 const boot = fengari.load(source(), 'reading-room')
 for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
-  let labels, content, size, page, hasPicture, styles
+  let labels, content, size, page, hasPicture, styles, icons, menu
   const host = {
     measure: (text,face,sz,limit) => Math.min(text.length*sz*.53,limit ?? width),
     text: text => labels.push(text),
     rect(x,y,w,h) {
       assert(x>=0 && y>=0 && x+w<=width+1 && y+h<=height+1)
     },
-    border(){}, icon(){}, notice:assert.fail,
+    border(){}, icon:name=>icons.push(name), notice:assert.fail,
+    dialog:(title,rows)=>menu=rows.split("\n"),
     layout(html,css,font) {
       content=html
       styles=css
@@ -26,14 +27,22 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   const w=width/scale,h=height/scale,body=h-220,row=body/Math.floor(body/64)
   const col=Math.min(425,Math.round(w*.34))
   function send(action,x=0,y=0,dir) {
-    labels=[]
-    return dispatch(action,x*scale,y*scale,dir)
+    labels=[]; icons=[]; menu=null
+    return dispatch(action,action==='choose'?x:x*scale,y*scale,dir)
   }
   const tap=(x,y)=>send('tap',x,y)
+  const choose=n=>send('choose',n)
   const storyStep=step=>tap(step>0?w-60:60,h-38)
   const publisher=i=>tap(60,148+row*(i+.5))
   assert.equal(send('paint'),'news')
   assert(labels.includes('The return of the night train'))
+  assert(icons.includes('./reload.svg') && icons.includes('appbar.menu'))
+  assert(!labels.includes('Home') && !labels.includes('Refresh') && !labels.includes('Hold a headline for options'))
+  tap(w-48,40)
+  assert(labels.includes('The return of the night train'))
+  tap(w-30,112)
+  assert(labels.includes('The return of the night train'))
+  tap(w-112,112)
   assert(!labels.includes("The Observer's Post"))
   assert(!labels.includes('Culture'))
   tap(col-25,112)
@@ -105,23 +114,26 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   storyStep(-1)
   assert(content.includes('art of repairing'))
   assert.equal(tap(45,45),'news')
-  assert(labels.includes('Page '+Math.ceil(14/Math.floor(body/122))))
-  assert.equal(tap(45,45),'home')
-  assert(labels.includes('Reading Room'))
-  assert(labels.includes('Continue reading'))
-  assert.equal(tap(w*.34,40),'news')
+  assert(labels.includes(Math.ceil(14/Math.floor(body/122))+' / '+Math.ceil(15/Math.floor(body/122))))
+  assert.equal(tap(45,45),'news')
+  assert(menu[0].includes('art of repairing') && menu.includes('Back to Kindle'))
+  assert(!menu.includes('History') && !menu.includes('Files'))
+  send('back')
   assert.equal(tap(w*.62,40),'instapaper')
   assert(labels.includes('Unread') && labels.includes('Archive') && labels.includes('Long reads'))
-  publisher(2)
+  assert.equal(labels.filter(l=>l==='Unread').length,1)
+  const collection=i=>tap(60,80+(i+.5)*(h-152)/Math.floor((h-152)/64))
+  collection(2)
   assert(labels.includes('Why the oldest bridge still moves'))
-  publisher(5)
+  collection(5)
   assert(labels.includes('In praise of a very slow walk'))
-  publisher(0)
-  assert.equal(tap(w-90,200),'saved')
+  collection(0)
+  assert.equal(tap(w-90,145),'saved')
   assert(hasPicture && content.includes('Breakfast at the border') && !content.includes('<title>'))
-  assert(labels.includes('Star') && labels.includes('More') && !labels.includes('Feed'))
-  tap(w*.4-94,45)
-  assert(labels.includes('Starred'))
+  assert(icons.includes('star.empty') && icons.includes('chevron.first') && icons.includes('chevron.last'))
+  assert(!['Stories','Images','Previous story','Next story','Feed','More'].some(t=>labels.includes(t)))
+  tap(w*.28,45)
+  assert(icons.includes('star.full'))
   tap(w*.6,h/2)
   assert.equal(page,2)
   storyStep(1)
@@ -129,15 +141,30 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   storyStep(-1)
   assert(content.includes('night train') && page===2)
   assert.equal(tap(45,45),'instapaper')
-  assert.equal(tap(45,45),'home')
-  assert(labels.includes('The return of the night train'))
-  assert.equal(tap(w/2,h<1100?500:600),'saved')
+  assert.equal(tap(w*.34,40),'news')
+  tap(45,45)
+  assert(menu[0].includes('night train'))
+  assert.equal(choose(1),'saved')
   assert.equal(page,2)
+  tap(w*.48,45)
+  assert.deepEqual(menu,['Archive','Delete…'])
+  choose(2)
+  assert.deepEqual(menu,['Cancel','Delete'])
+  assert.equal(choose(1),'saved')
   send('back')
-  send('back')
-  assert.equal(tap(w*.7,h<1100?280:370),'instapaper')
+  collection(1)
+  assert(labels.includes('The return of the night train'))
+  collection(0)
+  send('hold',w-90,145)
+  assert.deepEqual(menu,['Archive','Delete…'])
+  choose(1)
+  assert(!labels.includes('The return of the night train'))
+  collection(2)
   assert(labels.includes('The return of the night train'))
   assert.equal(tap(w*.34,40),'news')
+  send('hold',w-90,200)
+  assert(menu.includes('Read') && menu.some(entry=>entry.startsWith('Mark as ')))
+  choose(2)
   // Jump straight into the last item of a batch. Reading it shifts
   // the start of the next batch in NewsBlur's unread-only results.
   const fresh=boot(host,width,height)
@@ -228,7 +255,7 @@ console.log('Passed font detection, automatic images, partial retry and metadata
 // The fixture deliberately limits API pages to two articles.
 fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
 local _,host=...
-local dispatch=start(nil,host,1000,1330,"home")
+local dispatch=start(nil,host,1000,1330,"news")
 local m=package.loaded
 local plugin=require("fixtures").instapaper
 local ui=m["ui/uimanager"]
@@ -248,7 +275,7 @@ end
 local function nextJob(index) table.remove(queue,index or 1)() end
 local function tap(x,y) return dispatch(nil,"tap",x,y) end
 local function top() return ui:getTopmostVisibleWidget() end
-assert(dispatch(nil,"paint")=="home")
+assert(dispatch(nil,"paint")=="news")
 assert(tap(610,40)=="instapaper")
 local view=top()
 view:select("archive")
@@ -273,7 +300,7 @@ assert(top().index==3 and lists==4 and opens==2)
 tap(50,1290)
 assert(top().index==2 and opens==2 and #queue==0)
 tap(50,40)
-tap(50,40)
+tap(340,40)
 tap(610,40)
 top():article(2)
 assert(top().index==2 and opens==2 and lists==4)
@@ -283,9 +310,9 @@ view:refresh()
 nextJob()
 nextJob()
 view:article(2)
-tap(50,40)
+tap(340,40)
 nextJob()
-assert(top().section=="home" and #queue==0)
+assert(top().section=="newsblur" and #queue==0)
 plugin.oauth_token="different-sample"
 dispatch(nil,"paint")
 tap(610,40)
