@@ -28,6 +28,13 @@ local train=[[
 <p>At ten minutes to eleven, the departure board flickers and everyone on the concourse looks up. There is only one train left. Its destination is a city that will be waking up just as we arrive.</p>
 <p>On board, the conductor has made up the bunks. There is a small reading lamp above each pillow and a <a href="https://rail.example/timetable">paper timetable</a> tucked into the window frame.</p>]]
 local photo='<figure><img src="https://example.invalid/rail.svg"><figcaption>The railway through the valley, drawn for this sample issue.</figcaption></figure>'
+local video='<iframe title="Across the valley by night train" src="https://www.youtube-nocookie.com/embed/TrainDemo01"></iframe>'
+local timetable=[[
+<table><caption>Overnight service</caption>
+<thead><tr><th>Station</th><th>Arrives</th><th>Departs</th></tr></thead>
+<tbody><tr><td>Central</td><td>—</td><td>22:55</td></tr>
+<tr><td>Border Junction</td><td>06:08</td><td>06:15</td></tr>
+<tr><td>Harbour</td><td>08:05</td><td>—</td></tr></tbody></table>]]
 local continuation=[[
 <h2>After the last departure</h2>
 <p>Our carriage slips past the backs of houses. A kitchen light, a blue television, a row of allotments. At the edge of town the windows become mirrors.</p>
@@ -79,7 +86,8 @@ function client:fetchStories(feed,opts)
             local ix=(n-1+(source-1)*4)%#subjects+1
             local subject=subjects[ix]
             local body=ix==1 and train or "<p>"..subject[2].."</p>"
-            if ix%3==1 then body=body..photo end
+            if ix==1 then body=body..video..timetable
+            elseif ix%3==1 then body=body..photo end
             self.originals[hash]=body..(ix==1 and "" or "<p>From our sample issue on overnight travel.</p>"..train)..continuation
             table.insert(list,{story_feed_id=tostring(source),story_title=subject[1],story_content=body,
                 story_hash=hash,author=authors[(ix-1)%#authors+1],timestamp=os.time()-i*i*420,
@@ -129,7 +137,7 @@ function saved:apiListBookmarks(folder,limit,offset)
     return true,items,#items,#list
 end
 function saved:apiGetArticleHtml(b)
-    local body=b.bookmark_id==1 and train..photo or "<p>"..b.description.."</p>"
+    local body=b.bookmark_id==1 and train..photo..timetable or "<p>"..b.description.."</p>"
     return "<html><head><title>Sample</title></head><body>"..body..continuation.."</body></html>"
 end
 function saved:apiBookmarkAction(action,id)

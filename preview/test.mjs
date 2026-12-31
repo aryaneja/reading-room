@@ -722,3 +722,57 @@ m.device.hasFrontlight=function() return false end
 assert(#require("readingroom_device").lights()==0)
 `, 'reader-controls')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice(){},layout:()=>3})
 console.log('Passed light controls, dark mode, page retention, one-tap save and retry')
+
+// Rich article content uses the same renderer for feeds, full text, saved
+// articles and linked pages. All video IDs and URLs below are fixtures.
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local images=require("readingroom_images")
+local tables=require("readingroom_tables")
+local links=require("readingroom_links")
+local ui=m["ui/uimanager"]
+local embed='<IFRAME title="Test" data-src="//www.youtube-nocookie.com/embed/TrainDemo01?start=15" allowfullscreen></IFRAME>'
+local watch="https://www.youtube.com/watch?v=TrainDemo01"
+local part=images.prepare(embed)
+assert(part.count==1 and part.links and not part.html:find("iframe"))
+assert(part.slots[1][1]=="https://i.ytimg.com/vi/TrainDemo01/hqdefault.jpg")
+local offline=images.render(part,{})
+assert(offline:find(watch,1,true) and offline:find("15s") and offline:find("YouTube · Test",1,true))
+assert(not offline:find("<img"))
+assert(images.render(part,{[part.slots[1][1]]="poster.jpg"}):find('src="poster.jpg"',1,true))
+assert(images.prepare('<lite-youtube videoid="TrainDemo01"></lite-youtube>').count==1)
+assert(images.prepare('<embed src="https://www.youtube.com/v/TrainDemo01">').count==1)
+assert(images.prepare("","https://youtu.be/TrainDemo01").count==1)
+assert(images.prepare('<iframe src="https://youtube.com.bad.example/embed/TrainDemo01"></iframe>').count==0)
+assert(not images.youtube("https://www.youtube.com/embed/short"))
+assert(not images.youtube("javascript:alert(1)"))
+local full=images.withFeedVideos("<p>Text</p>",embed..embed)
+assert(images.prepare(full).count==1 and images.withFeedVideos(full,embed)==full)
+local ok,linked=links.extract("<article>"..embed.."</article>","https://news.example/test")
+assert(ok and images.prepare(linked.story_content).count==1)
+
+local src='<table style="width:3000px"><caption>Fares</caption><thead><tr><th>Station</th><th>Fare</th><th>Time</th></tr></thead>'
+local markup=images.prepare(src..'<tr><td>Exeter</td><td>£10</td><td>13:20</td></tr></table>').html
+local small=tables.render(markup,30)
+assert(small:find("Fares")<small:find("<table>") and small:find("<th>Station</th>") and not small:find("3000px"))
+assert(tables.render(markup,9):find("<b>Fare</b>  £10"))
+local merged=images.prepare(src..'<tr><td rowspan=2>Exeter</td><td>£10</td><td>13:20</td></tr><tr><td colspan="2">Cancelled</td></tr></table>').html
+assert(tables.render(merged,30):find("<b>Fare / Time</b>  Cancelled",1,true))
+local outer=images.prepare('<table role="presentation"><tr><td>First'..markup..'Last</td></tr></table>').html
+local flattened=tables.render(outer,30)
+assert(flattened:find("First")<flattened:find("<table>") and flattened:find("</table>")<flattened:find("Last"))
+assert(not flattened:find("presentation"))
+dispatch(nil,"article")
+local reader=ui:getTopmostVisibleWidget()
+m.device.isKindle=function()return true end
+local code
+m["ui/widget/qrmessage"]={new=function(_,params)code=params.text;return {} end}
+links.menu(reader,watch)
+local menu=ui:getTopmostVisibleWidget()
+assert(menu.buttons[1][1].text:find("QR code",1,true))
+menu.buttons[1][1].callback()
+assert(code==watch)
+`, 'rich-articles')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>1})
+console.log('Passed HTML tables, merged cells, video posters, full-text fallback and QR handoff')

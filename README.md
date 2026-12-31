@@ -49,12 +49,18 @@ In **Aa**, tap or drag a brightness or warmth bar, or use **−** and **+** for 
 
 Lists show the publication, headline and estimated reading time at 220 words per minute. The estimate uses the service’s word count or the available article text. A short feed excerpt can underestimate the full article. Instapaper articles without counts get estimates once opened. Archiving and deleting update the cached list in place.
 
+### Tables and video
+
+Articles keep headings, quotes, lists, code and tables when the service supplies HTML. Compact tables show the caption above the grid. Wide tables and merged cells use a vertical layout, with short column headings repeated beside the values when possible. Newsletter layout tables flow as ordinary text.
+
+Reading Room replaces recognized YouTube players with a linked thumbnail and caption. Tap the caption or image and choose **Watch on phone · QR code** on Kindle. Scan the code with your phone, then tap the Kindle screen to dismiss it. The link works without a downloaded thumbnail. The article view cannot play video. If NewsBlur full text drops an embed, Reading Room looks for it in the feed. A service may omit the video from both versions.
+
 ### Opening links
 
 Tap a **headline marked ↗** inside an article to open the destination supplied by the feed. For link blogs this can be another site. Underlined links in the article have the same options.
 
 - **Open in InkSurf** appears first when [InkSurf](https://github.com/pihokkerr/InkSurf) and its NetSurf engine are available. Close the browser to return to the article. JavaScript support is limited. To enable it, install the separate [InkSurf release](https://github.com/pihokkerr/InkSurf/releases) under `koreader/plugins/inksurf.koplugin/` and restart KOReader. Reading Room uses the plugin’s NetSurf interface, tested in simulation against InkSurf 1.1.0.
-- **Read here** extracts text from ordinary HTML. Tap Back to return. Images load automatically while connected.
+- **Read here** extracts readable content from ordinary HTML. Tap Back to return. Images load automatically while connected, including YouTube posters from `i.ytimg.com`.
 - **Save to Instapaper** sends the destination to your account.
 - **Kindle browser (exits KOReader)** closes your session and asks the Kindle to open the page. This requires the updated `documents/ReadingRoom.sh` Library shortcut and depends on firmware support. Reading Room never switches to it automatically.
 
@@ -87,7 +93,7 @@ npm ci --ignore-scripts
 npm run preview
 ```
 
-The preview runs the plugin's Lua interface against fictional feeds and saved articles. It works offline after the build and never connects to your accounts. Use the screen selector to jump to a list or article. **← / →** turn pages, **Shift + ← / →** switch articles and **Esc** goes back.
+The preview runs the plugin's Lua interface against fictional feeds and saved articles. It works offline after the build and never connects to your accounts. Select **Article** to try a sample video preview and timetable. The illustration and video destination are simulated locally. **← / →** turn pages, **Shift + ← / →** switch articles and **Esc** goes back.
 
 - `npm run watch` rebuilds on changes. Refresh the browser to see them.
 - `npm test` checks navigation, typography, caching, saved preferences and image handling with simulated responses.

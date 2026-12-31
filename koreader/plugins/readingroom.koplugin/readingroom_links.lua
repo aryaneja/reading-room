@@ -15,9 +15,10 @@ function Links.extract(html,link)
     html=html:gsub("<(/?)([%a]+)",function(s,t)return "<"..s..t:lower() end)
     local title=html:match(block("title"))
     html=html:gsub("<!%-%-.-%-%->","")
-    for _,tag in ipairs({"script","style","noscript","header","nav","footer","aside","form","iframe","svg"}) do
+    for _,tag in ipairs({"script","style","noscript","header","nav","footer","aside","form","svg"}) do
         html=html:gsub(block(tag),"")
     end
+    html=Images.expandVideos(html):gsub(block("iframe"),""):gsub(block("object"),"")
     local body=html:match(block("article")) or html:match(block("main")) or html:match(block("body")) or html
     if not title then title=body:match(block("h1")) end
     if not body:gsub("<[^>]*>",""):find("%S") then return false end
@@ -88,7 +89,16 @@ function Links.menu(reader,target,current)
             end})
         end
     end
-    if not current and (reader.depth or 0)<5 then
+    if current~="save" and Images.youtube(link) then
+        local device=require("device")
+        if device.isKindle and device:isKindle() then
+            table.insert(rows,{"Watch on phone · QR code",function()
+                local size=device.screen:getSize()
+                local edge=math.floor(math.min(size.w,size.h)*.65)
+                UI:show(require("ui/widget/qrmessage"):new{text=link,width=edge,height=edge})
+            end})
+        end
+    elseif not current and (reader.depth or 0)<5 then
         table.insert(rows,{"Read here",function()
             request(function()return fetch(link)end,function(ok,story)
                 if reader.closed then return end

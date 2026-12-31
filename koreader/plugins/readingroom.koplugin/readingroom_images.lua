@@ -61,6 +61,75 @@ local function attributes(tag)
     return attrs
 end
 
+-- Only pass a verified video ID and an optional starting time through to
+-- the reader. Neither the frame nor its player scripts are ever rendered.
+function Images.youtube(src)
+    local link=remote(src)
+    if not link then return end
+    local host,path=link:match("^https?://([^/]+)/([^?#]*)")
+    if not host then return end
+    host=host:lower():gsub("^www%.","")
+    local id
+    if host=="youtu.be" then
+        id=path
+    elseif host=="youtube.com" or host=="youtube-nocookie.com" or host=="m.youtube.com" then
+        id=path:match("^embed/([^/]+)/?$") or path:match("^v/([^/]+)/?$")
+            or path:match("^shorts/([^/]+)/?$") or path:match("^live/([^/]+)/?$")
+        if path=="watch" then id=link:match("[?&]v=([^&#]+)") end
+    end
+    if not id or #id~=11 or id:find("[^%w_%-]") then return end
+    local start=link:match("[?&]start=(%d+)") or link:match("[?&]t=(%d+)s?%f[^%w]")
+    return id,"https://www.youtube.com/watch?v="..id..(start and "&t="..start.."s" or "")
+end
+
+local function videoCard(id,link,title)
+    local label="YouTube"
+    title=util.htmlEntitiesToUtf8(title or ""):gsub("%s+"," ")
+    if title:find("%S") and title:lower()~="youtube video player" then
+        label=label.." · "..util.htmlEscape(title)
+    end
+    local anchor='<a href="'..link:gsub("&","&amp;")..'">'
+    return '<figure>'..anchor..'<img src="https://i.ytimg.com/vi/'..id..'/hqdefault.jpg"></a>'
+        ..'<figcaption>'..anchor..label..' ↗</a></figcaption></figure>'
+end
+
+-- Extract before RSS Reader strips frames. Never keep the original player.
+function Images.expandVideos(html,collect)
+    if type(html)~="string" or not html:lower():find("youtu",1,true) then return html end
+    local function preview(tag)
+        local a=attributes(tag)
+        local src=a["data-src"] or a["data-lazy-src"] or a.src or a.data
+        if not src and a.videoid then src="https://youtu.be/"..a.videoid end
+        local id,link=Images.youtube(src)
+        if not id then return "" end
+        local card=videoCard(id,link,a.title)
+        if collect then collect(id,card) end
+        return card
+    end
+    html=html:gsub("<!%-%-.-%-%->",""):gsub("<(/?)([%a%-]+)",function(s,t)return "<"..s..t:lower() end)
+    html=html:gsub("<script%f[^%w][^>]*>.-</script%s*>","")
+    for _,name in ipairs({"iframe","object","lite%-youtube"}) do
+        local opening="<"..name.."%f[^%w%-][^>]*>"
+        html=html:gsub("<"..name.."%f[^%w%-][^>]*/>",preview)
+        html=html:gsub("("..opening..").-</"..name.."%s*>",preview)
+        html=html:gsub(opening,preview)
+    end
+    return (html:gsub("<embed%f[^%w%-][^>]*>",preview))
+end
+
+-- Full-text extraction can leave out a video that was in the feed.
+function Images.withFeedVideos(body,feed)
+    if not feed or type(feed)~="string" or not feed:lower():find("youtu",1,true) then return body end
+    local extra,seen={},{}
+    Images.expandVideos(feed,function(id,card)
+        if not seen[id] and not body:find(id,1,true) then
+            extra[#extra+1]=card
+            seen[id]=true
+        end
+    end)
+    return body..table.concat(extra)
+end
+
 local function candidates(a,link)
     local result,seen={},{}
     local function add(value)
@@ -89,7 +158,7 @@ local function candidates(a,link)
 end
 
 local allowed={}
-for tag in ("article section main div span p br hr blockquote pre code em i b u strong small sub sup s del ins mark ol ul li dl dt dd h1 h2 h3 h4 h5 h6 figure figcaption table tr th td thead tbody tfoot"):gmatch("%w+") do
+for tag in ("article section main div span p br hr blockquote pre code em i b u strong small sub sup s del ins mark ol ul li dl dt dd h1 h2 h3 h4 h5 h6 figure figcaption table caption tr th td thead tbody tfoot"):gmatch("%w+") do
     allowed[tag]=true
 end
 
@@ -100,7 +169,11 @@ function Images.prepare(raw,link,metadata)
         slots[#slots+1]=sources
         return '<img data-slot="'..#slots..'">'
     end
-    local html=(sanitize(raw) or ""):gsub("<!%-%-.-%-%->","")
+    local html=(sanitize(Images.expandVideos(raw)) or ""):gsub("<!%-%-.-%-%->","")
+    local video,watch=Images.youtube(link)
+    if video and not html:find(video,1,true) and not html:lower():find("<img",1,true) then
+        html=html..videoCard(video,watch)
+    end
     html=html:gsub("<[^>]+>",function(tag)
         local slash,name=tag:match("^<%s*(/?)%s*([%w]+)")
         if not name then return "" end
@@ -110,6 +183,19 @@ function Images.prepare(raw,link,metadata)
             local href=remote(attributes(tag).href,link)
             if href then return '<a href="'..href:gsub("&","&amp;")..'">' end
             return "<a>"
+        end
+        if slash=="" and name=="table" then
+            local role=attributes(tag).role
+            if role=="presentation" or role=="none" then return '<table role="presentation">' end
+        elseif slash=="" and (name=="th" or name=="td") then
+            local a,spans=attributes(tag),""
+            for _,key in ipairs({"rowspan","colspan"}) do
+                local count=tonumber(a[key])
+                if count and count>=2 and count<=64 and count%1==0 then
+                    spans=spans.." "..key..'="'..math.floor(count)..'"'
+                end
+            end
+            return "<"..name..spans..">"
         end
         if allowed[name] then return "<"..slash..name..">" end
         if name~="img" or slash=="/" then return "" end

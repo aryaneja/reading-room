@@ -9,6 +9,7 @@ local BB = require("ffi/blitbuffer")
 local Network = require("ui/network/manager")
 local Assets = require("rssreader_html_resources")
 local Images = require("readingroom_images")
+local Tables = require("readingroom_tables")
 local Fonts = require("readingroom_fonts")
 local Weight = require("readingroom_weight")
 local url = require("socket.url")
@@ -40,7 +41,19 @@ blockquote { margin:.8em 0 .9em .25em; padding-left:.85em; border-left:3px solid
 figure { margin:.65em 0; }
 img { display:block; margin:.6em auto; max-width:100%; height:auto; }
 figcaption,small { font:.8em sans-serif; color:#444; }
-pre,code { white-space:pre-wrap; font-size:.88em; }
+pre,code { font-family:monospace; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.88em; }
+pre { padding:.55em; background-color:#eee; margin:.65em 0; }
+pre code { font-size:1em; }
+dt { font-weight:bold; }
+dd { margin:0 0 .6em 1em; }
+.table-title { font:bold .88em sans-serif; margin:.8em 0 .4em; page-break-after:avoid; }
+table { width:100%; border-collapse:collapse; border-spacing:0; margin:0 0 .8em; font-family:sans-serif; font-size:.88em; }
+tr { page-break-inside:avoid; break-inside:avoid; }
+th,td { padding:.34em .48em; text-align:left; vertical-align:top; border-bottom:1px solid #aaa; }
+th { font-weight:bold; background-color:#eee; }
+th p,td p { margin:0; }
+.record { margin:.4em 0; padding:.3em 0; border-top:1px solid #999; font-size:.94em; }
+.record b { font-family:sans-serif; }
 ul,ol { margin:.5em 0 .8em 1.3em; padding:0; }
 li { margin-bottom:.34em; }
 ]]
@@ -109,7 +122,7 @@ function Reader:layout(mode,font)
         self.parts[mode]=Images.prepare(raw,self.link,metadata)
     end
     local part=self.parts[mode]
-    local body=Images.render(part,self.files)
+    local body=Tables.render(Images.render(part,self.files),(self.dimen.w-2*self.margin)/round(font*self.scale))
     local pictures=part.loaded>0
     if not body:gsub("<[^>]*>",""):find("%S") and not pictures then
         if mode=="full" and part.count==0 then return false end
@@ -211,7 +224,7 @@ function Reader:fullText(automatic)
                 if not automatic then notice("Full text unavailable. Showing the feed.") end
                 return self:loadImages()
             end
-            story._roomFull=result.text
+            story._roomFull=Images.withFeedVideos(result.text,story.story_content or story.content)
             if type(result.secure)=="table" or type(result.original)=="table" then
                 story._roomFullImages={secure=result.secure,original=result.original}
             end

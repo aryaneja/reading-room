@@ -130,7 +130,8 @@ mod.rssreader_html_resources={
     ensureBaseDirectory=function()return "." end,
     prepareAssetPaths=function()return {assets_root="."} end,
     downloadAndRewrite=function(html)
-        return html:gsub("https://example%.invalid/rail%.svg","rail.svg"),{downloads={{url="https://example.invalid/rail.svg",relative_src="rail.svg"}}}
+        return html,{downloads={{url="https://example.invalid/rail.svg",relative_src="rail.svg"},
+            {url="https://i.ytimg.com/vi/TrainDemo01/hqdefault.jpg",relative_src="rail.svg"}}}
     end,cleanupAssets=noop,
 }
 mod["libs/libkoreader-lfs"]={attributes=function()return "file"end}

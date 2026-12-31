@@ -68,10 +68,11 @@ const host={
     const url=new URL(link)
     if(!['https:','http:'].includes(url.protocol))return false
     // The preview has fictional publishers and must stay offline.
-    if(/\.(example|invalid)$/.test(url.hostname)){
+    const sampleVideo=url.hostname==='www.youtube.com' && url.searchParams.get('v')==='TrainDemo01'
+    if(sampleVideo||/\.(example|invalid)$/.test(url.hostname)){
       const doc=document.implementation.createHTMLDocument('Reading Room · Sample')
       const heading=doc.createElement('h1')
-      heading.textContent=url.hostname==='rail.example'?'Night train timetable':'The return of the night train'
+      heading.textContent=sampleVideo?'Across the valley by night train':url.hostname==='rail.example'?'Night train timetable':'The return of the night train'
       doc.body.append(heading,'Sample page for '+link)
       const file=URL.createObjectURL(new Blob([doc.documentElement.outerHTML],{type:'text/html'}))
       window.open(file,'_blank','noopener,noreferrer')

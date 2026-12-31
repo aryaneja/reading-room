@@ -74,7 +74,7 @@ local function article(client,news,b)
             local success,data=client:authorizedRequest{method="GET",redirect=false,follow_redirects=false,
                 url=client.BASE_URL.."/rss_feeds/original_text?story_hash="..require("socket.url").escape(b.story_hash)}
             if success and type(data)=="table" and type(data.original_text)=="string" and data.original_text:find("%S") then
-                body,full=data.original_text,true
+                body,full=require("readingroom_images").withFeedVideos(data.original_text,body),true
             end
         end
     else
@@ -83,7 +83,10 @@ local function article(client,news,b)
             body=html:match("<[Bb][Oo][Dd][Yy][^>]*>(.-)</[Bb][Oo][Dd][Yy]%s*>") or html
         end
     end
-    if type(body)~="string" or not body:gsub("<[^>]*>",""):find("%S") then return end
+    if type(body)~="string" then return end
+    if not body:gsub("<[^>]*>",""):find("%S") then
+        if not require("readingroom_images").expandVideos(body):gsub("<[^>]*>",""):find("%S") then return end
+    end
     local link=b.story_permalink or b.permalink or b.url
     return {id=b.key,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
         story_content=body,full=full,author=type(b.author)=="string" and b.author or nil,
