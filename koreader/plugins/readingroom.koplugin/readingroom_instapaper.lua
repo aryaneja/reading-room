@@ -2,6 +2,8 @@
 local View=require("readingroom_ui")
 local job=require("readingroom_job")
 local UI=require("ui/uimanager")
+local Network=require("ui/network/manager")
+local Offline=require("readingroom_offline")
 local Info=require("ui/widget/infomessage")
 local BB=require("ffi/blitbuffer")
 local Browser=View:extend{section="instapaper",leftPage=1}
@@ -13,7 +15,7 @@ local function current(plugin,cache)
     return plugin and plugin:isLoggedIn() and plugin._readingRoom==cache and cache.token==plugin.oauth_token
 end
 function Saved.available(plugin,cache,state)
-    return current(plugin,cache) and cache.lists[state.id]==state and os.time()-state.updated<600
+    return current(plugin,cache) and cache.lists[state.id]==state and (state.downloaded or os.time()-state.updated<600)
 end
 
 -- An in-memory, account-scoped cache. Do not retain every article a user opens.
@@ -34,7 +36,7 @@ local function put(bucket,key,value,max,bytes)
 end
 
 -- Mirror Instapaper's detached requests. Only the parent saves API negotiation.
-function Browser:request(work,done)
+function Browser:request(work,done,mutation)
     local plugin,cache=self.plugin,self.cache
     local function active() return UI:isWidgetShown(self) and current(plugin,cache) end
     if not active() then return end
@@ -43,7 +45,7 @@ function Browser:request(work,done)
         local value=work(api)
         return true,{value=value,api_version=api.api_version,v2_confirmed=api.v2_confirmed}
     end,function(ok,result)
-        if not active() then return end
+        if not current(plugin,cache) or (not mutation and not UI:isWidgetShown(self)) then return end
         self.owner:attempt(function()
             if ok then plugin:adoptApiState(result) end
             done(ok and result.value or nil)
@@ -53,7 +55,7 @@ end
 
 -- Closing the reader cancels navigation, but a submitted bookmark change
 -- still needs to update the list after the server confirms it.
-function Browser:load(label,reader,work,done,mutation)
+function Browser:load(label,reader,work,done,mutation,fallback)
     local state=self.state
     View.connected(function()
         if self.state~=state or self.loading or (reader and reader.closed)
@@ -64,17 +66,24 @@ function Browser:load(label,reader,work,done,mutation)
         if reader then reader.busy=label; UI:setDirty(reader,"ui")
         elseif #state.stories==0 or label~="Opening…" then self:invalidate() end
         self:request(work,function(result)
-            if self.loading~=ticket then return end
+            if self.loading~=ticket then
+                -- A confirmed change still belongs to this account even if
+                -- the user has switched folders since submitting it.
+                if mutation and result then done(result) end
+                return
+            end
             self.loading,self.status=nil,nil
+            if not result and not UI:isWidgetShown(self) then return end
             if not result or label~="Opening…" then self:invalidate() end
             if ticket.cancelOnClose and reader.closed then return end
             if reader and not reader.closed then
                 reader.busy=nil
                 UI:setDirty(reader,"ui")
             end
-            if result then done(result)
-            else notice("Instapaper couldn’t load this. Check Wi-Fi and try again.") end
-        end)
+            if result then return done(result) end
+            if fallback and fallback() then return end
+            notice("Instapaper couldn’t load this. Check Wi-Fi and try again.")
+        end,mutation)
     end)
 end
 
@@ -90,13 +99,46 @@ function Browser:folders()
     end)
 end
 
-local function storyFor(b)
+local function storyFor(b,pending)
     local domain=(b.url or ""):match("^https?://([^/]+)")
-    local story={bookmark=b,story_title=b.title~="" and b.title or b.url,story_permalink=b.url,
+    local queued=pending[tostring(b.bookmark_id)]
+    if queued and (tonumber(queued.progress_timestamp) or 0)>=(tonumber(b.progress_timestamp) or 0) then
+        b.progress=queued.progress
+    end
+    local story={bookmark=b,story_title=(b.title and b.title:find("%S") and b.title) or b.url or "Untitled",story_permalink=b.url,
         author=b.author,timestamp=tonumber(b.pubtime) or b.time,_roomPosition=tonumber(b.progress),
         source=domain and domain:gsub("^www%.","") or "Instapaper"}
     if type(b.image)=="string" and b.image~="" then story._roomImages={original={b.image}} end
     return story
+end
+
+-- Keep the normal Unread viewer usable after a restart without Wi-Fi.
+-- The separate Offline reading menu remains a read-only library.
+function Browser:showDownloads()
+    local state=self.state
+    if state.id~="unread" or not current(self.plugin,self.cache) then return false end
+    local items=Offline.instapaperItems(self.owner)
+    if not items or #items==0 then return false end
+    local pending=self.plugin.getPendingProgress and self.plugin:getPendingProgress() or {}
+    state.stories,state.seen={},{}
+    for i,item in ipairs(items) do
+        state.seen[item.id]=true
+        state.stories[i]=storyFor({bookmark_id=item.id,url=item.story_permalink,title=item.story_title,
+            author=item.author,time=item.timestamp,progress=item.progress,progress_timestamp=item.progress_timestamp,
+            starred=item.starred,word_count=item.word_count},pending)
+    end
+    state.rightPage=math.min(state.rightPage,math.ceil(#items/self.pageSize))
+    state.offset,state.total,state.more=#items,#items,false
+    state.downloaded,state.updated,state.used=true,0,os.time()
+    put(self.cache.lists,state.id,state,6)
+    self:invalidate()
+    return true
+end
+
+function Browser:onNetworkConnected()
+    if self.state and self.state.downloaded and not self.loading and UI:isWidgetShown(self) then
+        self:fetch(false)
+    end
 end
 
 function Browser:fetch(append,reader,refill)
@@ -119,8 +161,19 @@ function Browser:fetch(append,reader,refill)
                 return success,data,code,err
             end
         end
-        local ok,items,count,total=api:apiListBookmarks(state.id,limit,offset)
-        if not ok then return end
+        local ok,items,count,total,stopAt
+        while true do
+            ok,items,count,total=api:apiListBookmarks(state.id,limit,offset)
+            if not ok then return end
+            -- Deleted IDs consume slots on v2 pages. A page can contain
+            -- no bookmarks even when the following page has live ones.
+            if #items>0 or not api:usesV2() or not count or count<=0
+                or (total and offset+count>=total) or (not total and count<limit) then break end
+            -- Bound retries for an endpoint repeating empty pages without a total.
+            stopAt=stopAt or total or (offset+10*limit)
+            offset=offset+count
+            if offset>=stopAt then return end
+        end
         for _,item in ipairs(items) do
             item.word_count=item.word_count or counts[tostring(item.bookmark_id)]
         end
@@ -138,24 +191,23 @@ function Browser:fetch(append,reader,refill)
             local key=tostring(b.bookmark_id)
             if b.bookmark_id and not state.seen[key] then
                 state.seen[key]=true
-                local queued=pending[key]
-                if queued and (tonumber(queued.progress_timestamp) or 0)>=(tonumber(b.progress_timestamp) or 0) then
-                    b.progress=queued.progress
-                end
-                local story=storyFor(b)
+                local story=storyFor(b,pending)
                 local body=self.cache.bodies[key]
                 if body then View.minutes(story,body.html) end
                 table.insert(state.stories,story)
             end
         end
         state.offset,state.total,state.more=batch.offset,batch.total,batch.more and #state.stories>n
+        state.downloaded=nil
         state.updated,state.used=os.time(),os.time()
         put(self.cache.lists,state.id,state,6)
         if append then
             if refill then return end
             if reader then self:article(reader.index+1,false,reader)
-            else self:page(false,1) end
+            elseif n%self.pageSize==0 then self:page(false,1) end
         elseif not self.cache.folderTime or os.time()-self.cache.folderTime>=600 then self:folders() end
+    end,false,function()
+        return not append and #state.stories==0 and self:showDownloads()
     end)
 end
 
@@ -168,7 +220,11 @@ function Browser:select(id)
     state.used=os.time()
     state.rightPage=math.min(state.rightPage,math.max(1,math.ceil(#state.stories/self.pageSize)))
     self:invalidate()
-    if not state.updated or state.used-state.updated>=600 then self:fetch(false) end
+    if not state.updated or state.used-state.updated>=600 then
+        if id=="unread" and Network.isConnected and not Network:isConnected()
+            and (state.downloaded or self:showDownloads()) then return end
+        self:fetch(false)
+    end
 end
 
 function Browser:refresh()
@@ -219,12 +275,18 @@ function Browser:manage(story,action,reader)
                     end
                 end
             end
+            pcall(Offline.remove,self.owner,id)
             if deleting then
                 self.cache.bodies[id]=nil
-                pcall(function()require("readingroom_offline").remove(self.owner,id)end)
+                if self.plugin.removeQueuedReadingProgress then
+                    self.plugin:removeQueuedReadingProgress(id,os.time())
+                end
             else self.cache.lists.archive=nil end
             self:invalidate()
-            if self.state.more and #self.state.stories==0 then self:fetch(true,nil,true) end
+            if self.owner.active and self.owner.active~=self and self.owner.active.cache==self.cache then
+                self.owner.active:invalidate()
+            end
+            if UI:isWidgetShown(self) and self.state.more and #self.state.stories==0 then self:fetch(true,nil,true) end
         end,true)
     end
     if deleting then
@@ -254,7 +316,7 @@ function Browser:star(story,reader)
     end,function()
         for _,list in pairs(self.cache.lists) do
             for _,other in ipairs(list.stories) do
-                if other.bookmark.bookmark_id==bookmark.bookmark_id then other.bookmark.starred="1" end
+                if tostring(other.bookmark.bookmark_id)==tostring(bookmark.bookmark_id) then other.bookmark.starred="1" end
             end
         end
         self.cache.lists.starred=nil
@@ -266,7 +328,7 @@ function Browser:saveProgress(story)
     local id=story.bookmark.bookmark_id
     for _,s in pairs(self.cache.lists) do
         for _,other in ipairs(s.stories) do
-            if other.bookmark.bookmark_id==id then other._roomPosition=story._roomPosition end
+            if tostring(other.bookmark.bookmark_id)==tostring(id) then other._roomPosition=story._roomPosition end
         end
     end
     self.plugin:queueReadingProgress(id,story._roomPosition,os.time())
@@ -303,11 +365,17 @@ function Browser:article(i,held,previous)
     end
     local cached=self.cache.bodies[id]
     if cached and os.time()-cached.created<600 then return open(cached) end
+    -- Read only this bookmark's text, without decoding the entire index.
+    local ok,downloaded=pcall(Offline.instapaperBody,self.owner,id)
+    if ok and downloaded then
+        local body={html=downloaded,created=os.time(),used=os.time()}
+        put(self.cache.bodies,id,body,6,5*1024*1024)
+        return open(body)
+    end
     self:load("Opening…",previous,function(api)
         local b=story.bookmark
-        local html=api:apiGetArticleHtml(b)
-        if not html or html=="" then return end
-        html=html:match("<[Bb][Oo][Dd][Yy][^>]*>(.-)</[Bb][Oo][Dd][Yy]%s*>") or html
+        local html=require("readingroom_images").instapaperBody(api:apiGetArticleHtml(b),b.url)
+        if not html then return end
         return {html=html,author=b.author,created=os.time(),used=os.time()}
     end,function(body)
         put(self.cache.bodies,id,body,6,5*1024*1024)

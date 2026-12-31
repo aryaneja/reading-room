@@ -57,7 +57,7 @@ Articles keep headings, quotes, lists, code and tables when the service supplies
 
 Reading Room replaces recognized YouTube players with a linked thumbnail and caption. Tap the caption or image and choose **Watch on phone · QR code** on Kindle. Scan the code with your phone, then tap the Kindle screen to dismiss it. The link works without a downloaded thumbnail. The article view cannot play video. If NewsBlur full text drops an embed, Reading Room looks for it in the feed. A service may omit the video from both versions.
 
-For HTML audio and video, tap the source link to open it in a browser or show a QR code on Kindle. The reader loads available poster images. Playback depends on the browser or phone, and the media file is never downloaded for offline reading.
+For HTML audio and video, tap the source link to open it in a browser or show a QR code on Kindle. The reader loads available poster images. Direct YouTube bookmarks in Instapaper also show a video link when Instapaper returns no article text. Playback depends on the browser or phone, and the media file is never downloaded for offline reading.
 
 ### Opening links
 
@@ -72,7 +72,9 @@ Tap a **headline marked ↗** inside an article to open the destination supplied
 
 Reading Room automatically saves unread text from both signed-in services when it opens online. It checks again on reconnect, on resume and every 30 minutes while open. Refresh requests a new scan immediately. Downloads run only while Reading Room is open. A large first sync can take time and use Instapaper’s parsing allowance.
 
-Open **Menu → Offline reading** to check progress, select a saved list, retry a download or turn automatic downloads off. Reading these copies leaves your online read status unchanged. Images and external links require a connection.
+**Instapaper → Unread** opens downloaded text directly. If you start offline, this list shows saved articles and queues your reading position for sync. Once Instapaper confirms an archive or deletion, Reading Room removes the article from unread downloads.
+
+Open **Menu → Offline reading** to check progress, select a saved list, retry a download or turn automatic downloads off. Reading through this menu leaves your online read status unchanged. Images and external links require a connection.
 
 There is no fixed article count in Reading Room. It walks the unread pages returned by NewsBlur and Instapaper v2. Instapaper v1 exposes only one batch (up to 500). NewsBlur uses your full-text preference with feed text as a fallback. Text is stored separately for each article, with a 16 MiB index per account and 128 MiB of device space held in reserve.
 

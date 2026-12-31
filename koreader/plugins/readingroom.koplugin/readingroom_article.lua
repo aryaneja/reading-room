@@ -149,12 +149,14 @@ function Reader:layout(mode,font)
         box:setContent(self.header..body,style,round(font*self.scale),false,false,self.base)
         assert(box.page_count>0)
         local old=self.box
-        if old then
+        -- The text-only layout can be much shorter than the illustrated one.
+        -- Keep Instapaper's exact fraction until the reader turns a page.
+        if story._roomPosition and (not old or self.browser.section=="instapaper") then
+            local fraction=math.max(0,math.min(1,story._roomPosition))
+            box:setPageNumber(math.min(1+math.floor(fraction*box.page_count+.001),box.page_count))
+        elseif old then
             local position=self.anchor or (old.page_number-1)/old.page_count
             local page=1+math.floor(position*box.page_count+.5)
-            box:setPageNumber(math.min(page,box.page_count))
-        elseif story._roomPosition then
-            local page=1+math.floor(math.max(0,story._roomPosition)*box.page_count+.001)
             box:setPageNumber(math.min(page,box.page_count))
         end
         box:_render()

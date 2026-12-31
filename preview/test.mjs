@@ -404,6 +404,14 @@ view:article(2)
 tap(340,40)
 nextJob()
 assert(top().section=="newsblur" and #queue==0)
+-- A confirmed change after leaving Instapaper updates that account's cache.
+tap(610,40)
+view=top()
+local target=view.state.stories[1]
+view:manage(target,"archive")
+tap(340,40)
+nextJob()
+assert(top().section=="newsblur" and not view.state.seen[tostring(target.bookmark.bookmark_id)])
 plugin.oauth_token="different-sample"
 dispatch(nil,"paint")
 tap(610,40)
@@ -748,6 +756,9 @@ assert(images.prepare("","https://youtu.be/TrainDemo01").count==1)
 assert(images.prepare('<iframe src="https://youtube.com.bad.example/embed/TrainDemo01"></iframe>').count==0)
 assert(not images.youtube("https://www.youtube.com/embed/short"))
 assert(not images.youtube("javascript:alert(1)"))
+assert(not images.instapaperBody(nil,"https://example.org/article"))
+assert(images.instapaperBody("<HTML><BODY class='article'>Hello</BODY></HTML>")=="Hello")
+assert(images.instapaperBody("<body> </body>",watch):find(watch,1,true))
 local full=images.withFeedVideos("<p>Text</p>",embed..embed)
 assert(images.prepare(full).count==1 and images.withFeedVideos(full,embed)==full)
 local ok,linked=links.extract("<article>"..embed.."</article>","https://news.example/test")
@@ -839,3 +850,107 @@ dispatch(nil,"tap",600,300)
 assert(reader.box.page_number==1)
 `, 'html-regressions')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>3})
 console.log('Passed comparison signs, hidden content, wrap points, image fallbacks, numbering, optional tags and footnotes')
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"instapaper")
+local m=package.loaded
+local ui,net,store=m["ui/uimanager"],m["ui/network/manager"],m.readingroom_store
+local function top()return ui:getTopmostVisibleWidget()end
+local browser=top()
+local owner,plugin=browser.owner,browser.plugin
+local offline=require("readingroom_offline")
+local file=store.location("instapaper","sample")
+local originalList=plugin.apiListBookmarks
+function plugin:apiListBookmarks(...)
+    local ok,items,count,total=originalList(self,...)
+    for _,item in ipairs(items) do
+        if item.bookmark_id==3 then item.url="https://youtu.be/TrainDemo01" end
+    end
+    return ok,items,count,total
+end
+local parses,parse={},plugin.apiGetArticleHtml
+function plugin:apiGetArticleHtml(b)
+    local id=tostring(b.bookmark_id)
+    parses[id]=(parses[id] or 0)+1
+    if id=="3" then return nil,"No readable text" end
+    return parse(self,b)
+end
+-- Saving offline reuses an already open article, and the viewer can do the reverse.
+browser:article(2)
+top():close()
+offline.auto(owner)
+assert(parses["2"]==1 and store.body(file,{id="2"}))
+assert(store.body(file,{id="3"}):find("https://www.youtube.com/watch?v=TrainDemo01",1,true))
+browser.state.stories[1]._roomPosition=.8
+browser:article(1)
+assert(parses["1"]==1 and top().box.page_number==5,"lost progress after loading an image")
+assert(top().parts.feed.html:find("Border Junction") and top().parts.feed.html:find("https://rail.example/timetable",1,true))
+dispatch(nil,"tap",925,1290)
+assert(top()==browser and not browser.state.seen["1"])
+assert(store.read(file).stories[1].id~="1" and not store.body(file,{id="1"}))
+browser:select("starred")
+browser:select("unread")
+local flush
+function browser:request(work,done) flush=function()done(work(plugin))end end
+browser:manage(browser.state.stories[1],"archive")
+browser:select("starred")
+flush()
+assert(browser.state.id=="starred" and browser.state.seen["2"])
+assert(not browser.cache.lists.unread.seen["2"] and not store.body(file,{id="2"}))
+
+-- Simulate restarting offline, with a newer pending position than the snapshot.
+local list=plugin.apiListBookmarks
+function plugin:apiListBookmarks()error("offline list request")end
+function plugin:getPendingProgress()return {["3"]={progress=.6,progress_timestamp=10}}end
+net.isConnected=function()return false end
+plugin._readingRoom=nil
+local cold=owner:openSection("instapaper","unread",browser)
+assert(cold.state.downloaded and cold.state.stories[1]._roomPosition==.6)
+assert(cold.state.stories[2]._roomPosition==.68 and cold.state.stories[2].bookmark.word_count>0)
+cold:article(1)
+assert(top().box.page_number==4 and parses["3"]==1)
+assert(top().parts.feed.html:find("YouTube") and top().parts.feed.links)
+top():turn(-1)
+top():close()
+assert(plugin.progress["3"]==.4 and owner:available(owner.recent[1]))
+net.isConnected=function()return true end
+plugin.apiListBookmarks=list
+cold:onNetworkConnected()
+assert(not cold.state.downloaded and cold.state.stories[1].bookmark.bookmark_id==3)
+plugin._readingRoom=nil
+function plugin:apiListBookmarks()return false end
+local failed=owner:openSection("instapaper","unread",cold)
+assert(failed.state.downloaded and failed.state.seen["3"])
+plugin.oauth_token="another-account"
+assert(not offline.instapaperBody(owner,3) and not offline.instapaperItems(owner))
+`, 'instapaper-offline')({
+  measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,
+  layout:html=>html.includes('The return of the night train')&&!html.includes('src="rail.svg"')?1:5,
+})
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+start(nil,host,1000,1330,"news")
+local news=package.loaded["ui/uimanager"]:getTopmostVisibleWidget()
+local plugin=news.owner.ui.instapaper
+local offsets={}
+function plugin:apiListBookmarks(folder,limit,offset)
+    table.insert(offsets,offset)
+    if offset==0 then return true,{},50,65 end
+    local items={}
+    for id=offset+1,offset==50 and 55 or 65 do
+        table.insert(items,{bookmark_id=id,url="https://example.org/"..id})
+    end
+    return true,items,#items,65
+end
+local view=news.owner:openSection("instapaper","unread",news)
+local s=view.state
+assert(#s.stories==5 and s.stories[1].story_title=="https://example.org/51")
+view:page(false,1)
+assert(#s.stories==15 and s.rightPage==1 and not s.more)
+assert(table.concat(offsets,",")=="0,50,55")
+view:page(false,1)
+assert(s.rightPage==2 and s.stories[view.pageSize+1].bookmark.bookmark_id==51+view.pageSize)
+`, 'instapaper-deleted-pages')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail})
+console.log('Passed Instapaper download reuse, image pagination, archive races, offline resume and deleted pages')

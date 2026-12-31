@@ -97,6 +97,17 @@ local function videoCard(id,link,title)
         ..'<figcaption>'..anchor..label..' ↗</a></figcaption></figure>'
 end
 
+-- Instapaper may return no article text for a saved video. The bookmark
+-- URL alone is enough to build the same card as an embedded player.
+function Images.instapaperBody(html,url)
+    if type(html)=="string" then
+        local body=html:match("<[Bb][Oo][Dd][Yy]%f[^%w][^>]*>(.-)</[Bb][Oo][Dd][Yy]%s*>") or html
+        if body:find("%S") then return body end
+    end
+    local id,watch=Images.youtube(url)
+    if id then return videoCard(id,watch) end
+end
+
 -- Extract before RSS Reader strips frames. Never keep the original player.
 function Images.expandVideos(html,collect)
     if type(html)~="string" or not html:lower():find("youtu",1,true) then return html end

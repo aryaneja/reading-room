@@ -34,6 +34,25 @@ local function load(owner,service)
     return store.read(file),file
 end
 
+function Offline.instapaperBody(owner,bookmark)
+    local _,id=account(owner,"instapaper")
+    if not id then return end
+    local html=store.body(store.location("instapaper",id),{id=tostring(bookmark)})
+    if html and html:find("%S") then return html end
+end
+
+function Offline.instapaperItems(owner)
+    local snapshot=load(owner,"instapaper")
+    return snapshot and snapshot.stories
+end
+
+local function bookmarkMetadata(item,b)
+    item.starred=b.starred
+    item.progress,item.progress_timestamp=tonumber(b.progress),tonumber(b.progress_timestamp)
+    item.word_count=tonumber(b.word_count) or item.word_count
+    item.author=b.author or item.author
+end
+
 function Offline.remove(owner,bookmark)
     local id=tostring(bookmark)
     local current=owner.downloads and owner.downloads.instapaper
@@ -78,18 +97,29 @@ local function article(client,news,b)
             end
         end
     else
-        local html=client:apiGetArticleHtml(b)
-        if type(html)=="string" then
-            body=html:match("<[Bb][Oo][Dd][Yy][^>]*>(.-)</[Bb][Oo][Dd][Yy]%s*>") or html
+        local cache=client._readingRoom
+        local cached=cache and cache.token==client.oauth_token and cache.bodies[b.key]
+        if cached and os.time()-cached.created<600 then
+            body,b.author=cached.html,cached.author or b.author
+        else
+            body=require("readingroom_images").instapaperBody(client:apiGetArticleHtml(b),b.url)
         end
     end
     if type(body)~="string" then return end
     local link=b.story_permalink or b.permalink or b.url
     if not require("readingroom_images").hasContent(body,link,true) then return end
-    return {id=b.key,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
+    local item={id=b.key,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
         story_content=body,full=full,author=type(b.author)=="string" and b.author or nil,
         timestamp=tonumber(b.timestamp or b.pubtime or b.time),source=b.feed_title or
             (link and link:match("^https?://([^/]+)")) or (news and "NewsBlur" or "Instapaper")}
+    if not news then
+        bookmarkMetadata(item,b)
+        if not item.word_count then
+            View.minutes(item,body)
+            item.word_count,item._words,item._countBytes=item._words,nil,nil
+        end
+    end
+    return item
 end
 
 local function start(owner,service,auto,force)
@@ -169,6 +199,7 @@ local function start(owner,service,auto,force)
                 ordered[#ordered+1]=key
                 added=added+1
                 local cached=existing[key]
+                if cached and not news then bookmarkMetadata(cached,b) end
                 local feed=tostring(b.story_feed_id or b.feed_id or "")
                 b.wantFull=news and G_reader_settings:readSetting("readingroom_full_text_"..feed)==true
                 if not cached or not store.exists(file,cached) or (b.wantFull and not cached.full) then
