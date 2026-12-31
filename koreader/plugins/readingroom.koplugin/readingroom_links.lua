@@ -117,6 +117,13 @@ function Links.menu(reader,target,current)
         if not plugin or not plugin:isLoggedIn() or not plugin.apiAddBookmark then
             return notice("Sign in to Instapaper first.")
         end
+        local queue=require("readingroom_queue")
+        if queue.offline() then
+            if not queue.add(owner,"instapaper",{kind="save",id=link}) then return notice("Couldn’t queue this link.") end
+            if link==reader.link then reader.saved=true end
+            if reader.box then UI:setDirty(reader,"ui") end
+            return notice("Queued for Instapaper.")
+        end
         local token=plugin.oauth_token
         request(function()
             if plugin.oauth_token~=token then return false end

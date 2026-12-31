@@ -11,6 +11,7 @@ local sync = require("rssreader_offline_sync")
 local logger = require("logger")
 
 local Network=require("ui/network/manager")
+local Queue=require("readingroom_queue")
 local Offline=require("readingroom_offline")
 local Browser = View:extend{section="newsblur"}
 local News = {}
@@ -63,9 +64,11 @@ local function downloaded(owner)
     local all={id=aggregate,title="All unread",count=0}
     local s={cache={},updated=0,roots={},feeds={[aggregate]=all},stories={},leftPage=1,rightPage=1,
         collapsed={},filter="unread",id=aggregate,apiPage=1,file=file,more=false}
+    local pending={}
+    for _,entry in ipairs(Queue.pending(owner,"newsblur")) do pending[entry.id]=entry end
     for _,item in ipairs(snapshot.stories) do
         local id=item.feed or item.id:match("^(%d+):")
-        if id and id~="" then
+        if id and id~="" and (not pending[item.id] or pending[item.id].unread) then
             local node=s.feeds[id]
             if not node then
                 node={id=id,title=item.source or id,count=0}
@@ -75,7 +78,7 @@ local function downloaded(owner)
             node.count=node.count+1
             all.count=all.count+1
             local story={story_hash=item.id,story_feed_id=id,story_title=item.story_title,story_permalink=item.story_permalink,
-                timestamp=item.timestamp,author=item.author,word_count=item.word_count,_roomUnread=true,download=item}
+                timestamp=item.timestamp,author=item.author,_roomImages=item._roomImages,word_count=item.word_count,_roomUnread=true,download=item}
             utils.setStoryReadState(story,false)
             table.insert(s.stories,story)
         end
@@ -200,6 +203,9 @@ end
 
 -- Keep the publisher list usable if fetching a particular feed fails.
 function Browser:refresh()
+    if Queue.offline() and self.state and self.state.downloads then
+        return View.connected(function() self:onNetworkConnected() end)
+    end
     local function reload()
         self:online("Updating publishers…",function()
             local ok, tree = self.client:buildTree(true)
@@ -413,6 +419,14 @@ function Browser:setUnread(story,unread)
     local id=story.story_feed_id or story.feed_id or self.state.id
     local key=utils.storyUniqueKey(story)
     if not key or not id or id==aggregate or utils.isUnread(story)==unread then return end
+    if Queue.offline() or #Queue.pending(self.owner,"newsblur")>0 then
+        if Offline.account(self.owner,"newsblur")~=self.client or not Queue.add(self.owner,"newsblur",
+            {kind="read",feed=id,id=story.story_hash or key,unread=unread}) then
+            return notify("Couldn’t store the change. Check available space.")
+        end
+        utils.setStoryReadState(story,not unread)
+        return self:readChanged(story)
+    end
     self.marking=self.marking or {}
     local pending=self.marking[key]
     utils.setStoryReadState(story,not unread)
@@ -642,7 +656,21 @@ function Browser:refreshSaved()
     end)
 end
 
-function Browser:onNetworkConnected() self:refreshSaved() end
+function Browser:onNetworkDisconnected()
+    if UI:getTopmostVisibleWidget()~=self or (self.state and self.state.downloads) then return end
+    local saved=downloaded(self.owner)
+    if not saved then return end
+    local id=self.state and self.state.id
+    self.state,self.client._roomState=saved,saved
+    self.pending=nil
+    if id and saved.feeds[id] then self:loadFeed(id,"unread") end
+    self:revealSelection()
+    self:invalidate()
+end
+
+function Browser:onNetworkConnected()
+    if #Queue.pending(self.owner,"newsblur")==0 then self:refreshSaved() end
+end
 
 function News.show(owner,account,state)
     local rss=owner.ui.rssreader
@@ -651,13 +679,13 @@ function News.show(owner,account,state)
     local prior=client._roomState
     if not state and prior and os.time()-prior.updated<600 and prior.apiPage and prior.apiPage>0
         and not sync.shouldSyncBeforeOpen(account.name) then state=prior end
-    if not state then state=downloaded(owner) end
+    if not state or (Queue.offline() and not state.downloads) then state=downloaded(owner) or state end
     local browser=Browser:new{owner=owner,rss=rss,account=account,client=client,state=state}
     UI:show(browser,"ui")
     if not state then browser:refresh()
     elseif state.downloads then
         client._roomState=state
-        if not Network.isConnected or Network:isConnected() then browser:refreshSaved() end
+        if not Queue.offline() then browser:onNetworkConnected() end
     end
     return browser
 end

@@ -77,7 +77,7 @@ end
 
 local function list(client,news,cursor)
     if news then
-        local ok,data=client:fetchStories("__newsblur_all_unread__",{read_filter="unread",page=cursor})
+        local ok,data=require("readingroom_images").fetchStories(client,"__newsblur_all_unread__",{read_filter="unread",page=cursor})
         if not ok or type(data)~="table" or type(data.stories)~="table" then return false end
         local more=data.more_stories
         return true,{items=data.stories,next=#data.stories>0 and more~=false and tonumber(more)~=0 and cursor+1}
@@ -115,7 +115,7 @@ local function article(client,news,b)
     if type(body)~="string" then return end
     local link=b.story_permalink or b.permalink or b.url
     if not require("readingroom_images").hasContent(body,link,true) then return end
-    local item={id=b.key,feed=news and tostring(b.story_feed_id or b.feed_id or "") or nil,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
+    local item={id=b.key,_roomImages=b._roomImages or (b.image and {original={b.image}}),word_count=tonumber(b.word_count),feed=news and tostring(b.story_feed_id or b.feed_id or "") or nil,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
         story_content=body,full=full,author=type(b.author)=="string" and b.author or nil,
         timestamp=tonumber(b.timestamp or b.pubtime or b.time),source=b.feed_title or
             (link and link:match("^https?://([^/]+)")) or (news and "NewsBlur" or "Instapaper")}
@@ -130,6 +130,13 @@ local function article(client,news,b)
 end
 
 local function start(owner,service,auto,force)
+    if #require("readingroom_queue").pending(owner,service)>0 then
+        require("readingroom_queue").drain(owner,service)
+        if not auto then notice("Sync pending changes first.") end
+        return
+    end
+    local Cache=require("readingroom_cache")
+    local cache=Cache.forService(owner,service)
     local client,id=account(owner,service)
     if not client or not id or id=="" then
         if not auto then notice("Sign in to "..names[service].." first.") end
@@ -183,8 +190,6 @@ local function start(owner,service,auto,force)
         end
         if complete then
             store.prune(file,stories)
-            local Cache=require("readingroom_cache")
-            local cache=Cache.forService(owner,service)
             if cache then job(function()Cache.trim(cache);return true end,function()end) end
         end
         return true
@@ -199,9 +204,29 @@ local function start(owner,service,auto,force)
             if not success then stop("Couldn’t update "..names[service].." downloads.") end
         end)
     end
+    local function pictures(items,index,done)
+        if not cache or not items[index] then return done() end
+        local last=math.min(index+2,#items)
+        if not active() then return end
+        if Network.isConnected and not Network:isConnected() then return stop("Offline. Reconnect to finish.") end
+        job(function()
+            for i=index,last do
+                local b=items[i]
+                local item=existing[b.key]
+                if item then
+                    local metadata=b._roomImages or (b.image and {original={b.image}})
+                    pcall(Cache.warm,cache,store.body(file,item),item.story_permalink,metadata)
+                end
+            end
+            return true
+        end,function()
+            if not active() then return end
+            pictures(items,last+1,done)
+        end)
+    end
     local page
     local function process(batch)
-        local todo={}
+        local todo,photos={},{}
         local added=0
         for _,b in ipairs(batch.items) do
             local key=b.bookmark_id or b.story_hash or b.story_id
@@ -210,6 +235,8 @@ local function start(owner,service,auto,force)
                 seen[key]=true
                 ordered[#ordered+1]=key
                 added=added+1
+                b.key=key
+                photos[#photos+1]=b
                 local cached=existing[key]
                 if cached and not news then bookmarkMetadata(cached,b) end
                 if news then
@@ -225,7 +252,6 @@ local function start(owner,service,auto,force)
                 local feed=tostring(b.story_feed_id or b.feed_id or "")
                 b.wantFull=news and G_reader_settings:readSetting("readingroom_full_text_"..feed)==true
                 if not cached or not store.exists(file,cached) or (b.wantFull and not cached.full) then
-                    b.key=key
                     todo[#todo+1]=b
                 end
             end
@@ -234,11 +260,12 @@ local function start(owner,service,auto,force)
         local index=1
         local function chunk()
             if index>#todo then
-                if batch.next then return page(batch.next) end
-                if skipped>0 and not checkpoint(false) then return end
-                if skipped>0 then return stop(skipped.." unavailable. Previous downloads kept.") end
-                if checkpoint(true) then stop() end
-                return
+                return pictures(photos,1,function()
+                    if batch.next then return page(batch.next) end
+                    if skipped>0 and not checkpoint(false) then return end
+                    if skipped>0 then return stop(skipped.." unavailable. Previous downloads kept.") end
+                    if checkpoint(true) then stop() end
+                end)
             end
             local last=math.min(index+3,#todo)
             -- Plain NewsBlur feed text needs no additional network calls.
@@ -345,8 +372,28 @@ function Offline.menu(owner)
             (error and "Retry " or "Download ")..names[service].." unread"
         rows[#rows+1]={label,function() Offline.download(owner,service) end}
     end
+    local queue=require("readingroom_queue")
+    local count=#queue.pending(owner,"instapaper")+#queue.pending(owner,"newsblur")
+    if count>0 then
+        rows[#rows+1]={"Retry pending changes · "..count,function()
+            View.connected(function()
+                for service in pairs(names) do queue.drain(owner,service) end
+            end)
+        end}
+    end
+    local mb=G_reader_settings:readSetting("readingroom_image_mb") or 128
+    rows[#rows+1]={"Image cache · "..mb.." MB per account",function()
+        local sizes={}
+        for _,size in ipairs({32,128,512}) do
+            sizes[#sizes+1]={size.." MB",function()
+                G_reader_settings:saveSetting("readingroom_image_mb",size)
+                Offline.menu(owner)
+            end}
+        end
+        owner:choices("Keep images up to",sizes)
+    end}
     if owner.ui.rssreader then rows[#rows+1]={"RSS Reader downloads",function()owner.ui.rssreader:onRSSReaderOffline()end} end
-    if saved then
+    if saved or not automatic then
         rows[#rows+1]={"Clear downloads…",function()
             owner:choices("Remove Reading Room copies from this device?",{{"Cancel"},{"Remove",function()
                 for service in pairs(names) do

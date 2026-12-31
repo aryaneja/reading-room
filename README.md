@@ -74,7 +74,9 @@ Reading Room automatically saves unread text from both signed-in services when i
 
 **Instapaper → Unread** opens downloaded text directly. If you start offline, this list shows saved articles and queues your reading position for sync. Once Instapaper confirms an archive or deletion, Reading Room removes the article from unread downloads.
 
-Open **Menu → Offline reading** to check progress, select a saved list, retry a download or turn automatic downloads off. Reading through this menu leaves your online read status unchanged. Images and external links require a connection.
+NewsBlur starts from saved headlines and reconnects in the background. Offline, you can browse downloaded articles by publisher, mark read or unread, save links to Instapaper, and star or archive saved articles. Deletion requires a connection. Pending actions are stored locally by account, separately from downloads. They retry on reconnect or from **Offline reading → Retry pending changes**. Sync before changing accounts.
+
+Open **Menu → Offline reading** to check progress, select a saved list, retry a download or turn automatic downloads off. Reading through this menu leaves your online read status unchanged. Downloaded images are available offline. External links and missing images need a connection. The image cache is trimmed after a successful scan, with a choice of 32, 128 or 512 MB per account. The small download mark on a cached list indicates saved text, not a guarantee that every illustration is available.
 
 There is no fixed article count in Reading Room. It walks the unread pages returned by NewsBlur and Instapaper v2. Instapaper v1 exposes only one batch (up to 500). NewsBlur uses your full-text preference with feed text as a fallback. Text is stored separately for each article, with a 16 MiB index per account and 128 MiB of device space held in reserve.
 

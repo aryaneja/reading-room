@@ -980,3 +980,53 @@ cache.lookup({sha=function()return "abc"end,dir="/mock",relative="folder"},{slot
 assert(files.photo=="folder/abc")
 `, 'cached publishers and image reuse')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{}})
 console.log('Passed cached publishers and image reuse')
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local ui,net=m["ui/uimanager"],m["ui/network/manager"]
+local function top()return ui:getTopmostVisibleWidget()end
+local news=top()
+local owner=news.owner
+local offline=require("readingroom_offline")
+offline.auto(owner)
+local queue=require("readingroom_queue")
+net.isConnected=function()return false end
+local view=owner:openSection("newsblur",nil,news)
+local first=view.state.stories[1]
+view:article(1)
+assert(top().box and not first._roomUnread)
+top():barTap("unread")
+assert(#queue.pending(owner,"newsblur")==1 and queue.pending(owner,"newsblur")[1].unread)
+top():barTap("unread")
+top():barTap("save")
+assert(top().saved)
+top():close()
+local saved=owner:openSection("instapaper","unread",view)
+local plugin=saved.plugin
+local target=saved.state.stories[1]
+saved:star(target)
+saved:manage(target,"archive")
+assert(not saved.state.seen["1"] and #queue.pending(owner,"instapaper")==3)
+owner.outboxes=nil
+plugin._readingRoom=nil
+saved=owner:openSection("instapaper","unread",saved)
+assert(not saved.state.seen["1"] and #queue.pending(owner,"newsblur")==1)
+local calls={}
+function plugin:apiAddBookmark()return false end
+net.isConnected=function()return true end
+queue.drain(owner,"instapaper")
+assert(#queue.pending(owner,"instapaper")==3)
+plugin.oauth_token="different"
+assert(#queue.pending(owner,"instapaper")==0)
+plugin.oauth_token="sample"
+function plugin:apiAddBookmark(data) table.insert(calls,"save");return true end
+function plugin:apiBookmarkAction(action,id)table.insert(calls,action);return true end
+queue.drain(owner,"instapaper")
+queue.drain(owner,"newsblur")
+assert(table.concat(calls,",")=="save,star,archive")
+assert(#queue.pending(owner,"instapaper")==0 and #queue.pending(owner,"newsblur")==0)
+assert(not offline.instapaperBody(owner,"1") and news.client.read[first.story_hash])
+`, 'offline edits, restart, failed sync, account isolation and retry')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{notice:msg=>assert.equal(msg,"Queued for Instapaper.")}})
+console.log('Passed offline edits, restart, failed sync, account isolation and retry')

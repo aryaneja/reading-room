@@ -20,6 +20,8 @@ function Room:scheduleDownloads(force)
         self.forceSync=nil
         self:attempt(function()
             local offline=require("readingroom_offline")
+            local queue=require("readingroom_queue")
+            for _,service in ipairs({"newsblur","instapaper"}) do queue.drain(self,service) end
             offline.auto(self,refresh)
             if not self.syncTimer then
                 self.syncTimer=true

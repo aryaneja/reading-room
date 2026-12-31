@@ -2,6 +2,7 @@
 local View=require("readingroom_ui")
 local job=require("readingroom_job")
 local UI=require("ui/uimanager")
+local Queue=require("readingroom_queue")
 local Network=require("ui/network/manager")
 local Offline=require("readingroom_offline")
 local Info=require("ui/widget/infomessage")
@@ -118,17 +119,26 @@ function Browser:showDownloads()
     local state=self.state
     if state.id~="unread" or not current(self.plugin,self.cache) then return false end
     local snapshot=Offline.snapshot(self.owner,"instapaper")
-    local items=snapshot and snapshot.stories
-    if not items or #items==0 then return false end
+    local items,hidden,stars={},{},{}
+    for _,entry in ipairs(Queue.pending(self.owner,"instapaper")) do
+        if entry.kind=="archive" then hidden[entry.id]=true end
+        if entry.kind=="star" then stars[entry.id]=true end
+    end
+    for _,entry in ipairs(snapshot and snapshot.stories or {}) do
+        if not hidden[entry.id] then items[#items+1]=entry end
+    end
+    if not snapshot or (#items==0 and not next(hidden)) then return false end
     local pending=self.plugin.getPendingProgress and self.plugin:getPendingProgress() or {}
     state.stories,state.seen={},{}
     for i,item in ipairs(items) do
         state.seen[item.id]=true
         state.stories[i]=storyFor({bookmark_id=item.id,url=item.story_permalink,title=item.story_title,
             author=item.author,time=item.timestamp,progress=item.progress,progress_timestamp=item.progress_timestamp,
-            starred=item.starred,word_count=item.word_count},pending)
+            starred=stars[item.id] and "1" or item.starred,word_count=item.word_count},pending)
+        state.stories[i].download=item
+        state.stories[i]._roomImages=item._roomImages
     end
-    state.rightPage=math.min(state.rightPage,math.ceil(#items/self.pageSize))
+    state.rightPage=math.min(state.rightPage,math.max(1,math.ceil(#items/self.pageSize)))
     state.offset,state.total,state.more=#items,#items,false
     state.downloaded,state.updated,state.used=true,0,os.time()
     put(self.cache.lists,state.id,state,6)
@@ -136,8 +146,12 @@ function Browser:showDownloads()
     return true
 end
 
+function Browser:onNetworkDisconnected()
+    if self.state and not self.state.downloaded and UI:getTopmostVisibleWidget()==self then self:showDownloads() end
+end
+
 function Browser:onNetworkConnected()
-    if self.state and self.state.downloaded and not self.loading and UI:isWidgetShown(self) then
+    if #Queue.pending(self.owner,"instapaper")==0 and self.state and self.state.downloaded and not self.loading and UI:isWidgetShown(self) then
         self:fetch(false)
     end
 end
@@ -221,6 +235,7 @@ function Browser:select(id)
     state.used=os.time()
     state.rightPage=math.min(state.rightPage,math.max(1,math.ceil(#state.stories/self.pageSize)))
     self:invalidate()
+    if id=="unread" and Queue.offline() and (state.downloaded or self:showDownloads()) then return end
     if not state.updated or state.used-state.updated>=600 then
         if id=="unread" and (state.downloaded or (#state.stories==0 and self:showDownloads()))
             and Network.isConnected and not Network:isConnected() then return end
@@ -254,9 +269,7 @@ function Browser:manage(story,action,reader)
     local deleting=action=="delete"
     if not deleting and (action~="archive" or self.state.id=="archive") then return end
     local function apply()
-        self:load(deleting and "Deleting…" or "Archiving…",reader,function(api)
-            return api:apiBookmarkAction(action,story.bookmark.bookmark_id)
-        end,function()
+        local function finish(queued)
             if reader and not reader.closed then
                 if deleting then reader.moved=false end
                 reader:close()
@@ -276,7 +289,7 @@ function Browser:manage(story,action,reader)
                     end
                 end
             end
-            pcall(Offline.remove,self.owner,id)
+            if not queued then pcall(Offline.remove,self.owner,id) end
             if deleting then
                 self.cache.bodies[id]=nil
                 if self.plugin.removeQueuedReadingProgress then
@@ -288,7 +301,17 @@ function Browser:manage(story,action,reader)
                 self.owner.active:invalidate()
             end
             if UI:isWidgetShown(self) and self.state.more and #self.state.stories==0 then self:fetch(true,nil,true) end
-        end,true)
+        end
+        if Queue.offline() then
+            if deleting then return notice("Connect to delete this article.") end
+            if Queue.add(self.owner,"instapaper",{kind="archive",id=tostring(story.bookmark.bookmark_id)}) then
+                return finish(true)
+            end
+            return notice("Couldn’t queue the archive.")
+        end
+        self:load(deleting and "Deleting…" or "Archiving…",reader,function(api)
+            return api:apiBookmarkAction(action,story.bookmark.bookmark_id)
+        end,function()finish(false)end,true)
     end
     if deleting then
         self.owner:choices("Delete from Instapaper?",{{"Cancel"},{"Delete",apply}})
@@ -312,16 +335,22 @@ end
 function Browser:star(story,reader)
     local bookmark=story.bookmark
     if tonumber(bookmark.starred)==1 then return end
-    self:load("Starring…",reader,function(api)
-        return api:apiBookmarkAction("star",bookmark.bookmark_id)
-    end,function()
+    local function finish()
         for _,list in pairs(self.cache.lists) do
             for _,other in ipairs(list.stories) do
                 if tostring(other.bookmark.bookmark_id)==tostring(bookmark.bookmark_id) then other.bookmark.starred="1" end
             end
         end
         self.cache.lists.starred=nil
-    end,true)
+        if reader and not reader.closed then UI:setDirty(reader,"ui") end
+    end
+    if Queue.offline() then
+        if Queue.add(self.owner,"instapaper",{kind="star",id=tostring(bookmark.bookmark_id)}) then return finish() end
+        return notice("Couldn’t queue the star.")
+    end
+    self:load("Starring…",reader,function(api)
+        return api:apiBookmarkAction("star",bookmark.bookmark_id)
+    end,finish,true)
 end
 
 function Browser:saveProgress(story)
