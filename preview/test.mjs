@@ -73,7 +73,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   assert(hasPicture && !content.includes('Breakfast at the border'))
   assert(icons.includes('./icons/article.svg'))
   assert(icons.includes('./icons/mail.svg'))
-  assert(icons.includes('./icons/save.svg'))
+  assert(icons.includes('./instapaper.png'))
   tap(.61*w,h-46)
   assert(icons.includes('./icons/mail.fill.svg'))
   tap(.61*w,h-46)
@@ -776,3 +776,66 @@ menu.buttons[1][1].callback()
 assert(code==watch)
 `, 'rich-articles')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>1})
 console.log('Passed HTML tables, merged cells, video posters, full-text fallback and QR handoff')
+
+// Exercise the article allowlist separately from the browser's tolerant HTML
+// parser. The Paperwhite also needs explicit numbering and line breaks.
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local images=require("readingroom_images")
+local function clean(s)
+    return images.render(images.prepare(s),{})
+end
+local html=clean([=[<!doctype html><HEAD><title>Ignore</title></HEAD>
+    <p>2 < 3 and 7 > 4</p><p>Numbers < 10</p>
+    <STYLE>body{display:none}</STYLE><Script>ignore()</Script>
+    <div hidden><div>Secret</div>banner</div><p style="display: none">Ad</p>
+    <div title="hidden">Visible</div><pre>value onload="literal"</pre>
+    <p>東京 · café</p>]=])
+assert(html:find("2 &lt; 3 and 7 > 4",1,true) and html:find("Numbers &lt; 10",1,true))
+assert(html:find("Visible") and html:find("東京 · café",1,true))
+assert(not html:find("Ignore") and not html:find("ignore") and not html:find("banner") and not html:find("Secret"))
+assert(not html:find("Ad") and not html:find("display") and html:find('onload&#61;"literal"',1,true))
+local long="https://news.example/"..string.rep("abc",40)
+local wrapped=clean('<a title="A > B" href="'..long..'">'..long..'</a><pre><code>'..long..'</code></pre>')
+assert(wrapped:find('href="'..long..'"',1,true) and not wrapped:find('B">',1,true))
+assert(wrapped:find("&#8203;",1,true))
+assert(wrapped:gsub("&#8203;","")=='<a href="'..long..'">'..long..'</a><pre><code>'..long..'</code></pre>')
+local numbered=clean('<ol start="5"><li>Five<ul><li>Nested</li></ul></li><li value="9">Nine</li><li>Ten</li></ol>')
+assert(numbered:find("5. Five",1,true) and numbered:find("<li>Nested</li>",1,true))
+assert(numbered:find("9. Nine",1,true) and numbered:find("10. Ten",1,true))
+local picture=images.prepare([=[<picture>
+    <source srcset="https://cdn.example/s.jpg 480w, https://cdn.example/l.jpg 1280w">
+    <img src="https://cdn.example/fallback.jpg" alt="Lake <dusk>">
+    </picture><img style="display:none" src="https://cdn.example/pixel">]=])
+assert(picture.count==1 and picture.slots[1][1]=="https://cdn.example/l.jpg")
+assert(picture.slots[1][2]=="https://cdn.example/fallback.jpg")
+assert(images.render(picture,{}):find("Lake &lt;dusk",1,true))
+assert(images.render(picture,{["https://cdn.example/fallback.jpg"]="fallback.jpg"}):match('^%s*<img src="fallback.jpg">%s*$'))
+local ok=require("readingroom_links").extract('<article><img src="https://example.org/one.jpg"></article>','https://example.org')
+assert(ok)
+local video='<video poster="https://news.example/still.jpg" title="At dawn"><source src="https://news.example/film.mp4"><source src="https://news.example/second.webm"></video>'
+local audio='<audio src="https://news.example/podcast.mp3"></audio>'
+local media=images.prepare(video..audio)
+assert(media.count==1 and media.slots[1][1]=="https://news.example/still.jpg")
+assert(media.media["https://news.example/film.mp4"] and media.media["https://news.example/podcast.mp3"])
+assert(not media.html:find("second.webm") and media.html:find("Video · At dawn",1,true))
+assert(images.hasContent(audio,nil,true) and images.hasContent(video,nil,true))
+assert(not images.hasContent('<img src="https://news.example/image.jpg">',nil,true))
+assert(images.hasContent('<img src="https://news.example/image.jpg" alt="Lake">',nil,true))
+assert(not images.hasContent('<audio src="file:///local"></audio>',nil,false))
+local compact=clean('<table><tr><th>Place<th>Time<tr><td>North<td>09:10</table>')
+assert(require("readingroom_tables").render(compact,30)=='<table><tr><th>Place</th><th>Time</th></tr><tr><td>North</td><td>09:10</td></tr></table>')
+local footnote=clean('<a href="#fn:1">Note</a><p id="fn:1">Text</p>')
+assert(footnote=='<a href="#rr-fn:1">Note</a><p id="rr-fn:1">Text</p>')
+dispatch(nil,"article")
+local reader=m["ui/uimanager"]:getTopmostVisibleWidget()
+function reader.box:getLinkByPosition()return {page=2}end
+dispatch(nil,"tap",600,300)
+assert(reader.box.page_number==3)
+function reader.box:getLinkByPosition()return {page=0}end
+dispatch(nil,"tap",600,300)
+assert(reader.box.page_number==1)
+`, 'html-regressions')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>3})
+console.log('Passed comparison signs, hidden content, wrap points, image fallbacks, numbering, optional tags and footnotes')

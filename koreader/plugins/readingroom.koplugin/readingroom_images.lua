@@ -2,6 +2,7 @@ local Assets=require("rssreader_html_resources")
 local url=require("socket.url")
 local util=require("util")
 local sanitize=require("rssreader_html_sanitizer").sanitize
+local Html=require("readingroom_html")
 local Images={}
 
 -- RSS Reader normalizes stories without retaining NewsBlur's image lists.
@@ -33,7 +34,7 @@ end
 
 local function remote(src,link)
     if type(src)~="string" or src=="" then return end
-    src=util.htmlEntitiesToUtf8(src):match("^%s*(.-)%s*$")
+    src=util.htmlEntitiesToUtf8(src):match("^%s*(.-)%s*$"):gsub("^([%a]+)://",function(s)return s:lower().."://" end)
     if src:match("^//") then src="https:"..src end
     if not src:match("^https?://") then
         if not link or src:sub(1,1)=="#" or not url.absolute or src:find("^[%a][%w%.+%-]*:") or src:match("^#") then return end
@@ -52,11 +53,14 @@ Images.remote=remote
 
 local function attributes(tag)
     local attrs={}
-    for name,_,value in tag:gmatch([[%s([%w%-]+)%s*=%s*(["'])(.-)%2]]) do
-        attrs[name:lower()]=value
-    end
-    for name,value in tag:gmatch([[%s([%w%-]+)%s*=%s*([^%s"'>]+)]]) do
-        attrs[name:lower()]=attrs[name:lower()] or value
+    local pos=1
+    while true do
+        local _,last,name,quote=tag:find([=[%s([%w_:%-]+)%s*=%s*(["']?)]=],pos)
+        if not last then break end
+        local stop=quote=="" and tag:find("[%s>]",last+1) or tag:find(quote,last+1,true)
+        if not stop then break end
+        attrs[name:lower()]=tag:sub(last+1,stop-1)
+        pos=stop
     end
     return attrs
 end
@@ -130,7 +134,7 @@ function Images.withFeedVideos(body,feed)
     return body..table.concat(extra)
 end
 
-local function candidates(a,link)
+local function candidates(a,link,picture)
     local result,seen={},{}
     local function add(value)
         local src=remote(value,link)
@@ -142,6 +146,7 @@ local function candidates(a,link)
     add(a["data-src"])
     add(a["data-original"])
     add(a["data-lazy-src"])
+    if picture then add(picture[1]) end
     local set=a["data-srcset"] or a.srcset
     if set and not set:match("^data:") then
         local best,score
@@ -154,6 +159,7 @@ local function candidates(a,link)
         add(best)
     end
     add(a.src)
+    if picture then for _,src in ipairs(picture) do add(src) end end
     return result
 end
 
@@ -162,14 +168,29 @@ for tag in ("article section main div span p br hr blockquote pre code em i b u 
     allowed[tag]=true
 end
 
+local function anchor(value)
+    if value and value:match("^[%w%.:_%-]+$") then return "rr-"..value end
+end
+
+local function integer(value)
+    if value and value:match("^%-?%d+$") and #value<=9 then return tonumber(value) end
+end
+
 function Images.prepare(raw,link,metadata)
-    local slots={}
-    local function insert(sources)
-        if #sources==0 then return "" end
+    local slots,fallback,lists={},{},{}
+    local picture,player,media
+    local function insert(sources,alt)
+        local description=""
+        if alt and alt:find("%S") then
+            description='<span class="image-alt">'..util.htmlEscape(util.htmlEntitiesToUtf8(alt))..'</span>'
+        end
+        if #sources==0 then return description end
         slots[#slots+1]=sources
+        fallback[#slots]=description
         return '<img data-slot="'..#slots..'">'
     end
-    local html=(sanitize(Images.expandVideos(raw)) or ""):gsub("<!%-%-.-%-%->","")
+    local html=sanitize(Images.expandVideos(Html.normalize(raw))) or ""
+    local numbered=html:find("<ol%s[^>]-start%s*=") or html:find("<li%s[^>]-value%s*=")
     local video,watch=Images.youtube(link)
     if video and not html:find(video,1,true) and not html:lower():find("<img",1,true) then
         html=html..videoCard(video,watch)
@@ -178,34 +199,84 @@ function Images.prepare(raw,link,metadata)
         local slash,name=tag:match("^<%s*(/?)%s*([%w]+)")
         if not name then return "" end
         name=name:lower()
+        local attrs=slash=="" and tag:find("%s") and attributes(tag) or {}
+        local target=anchor(attrs.id or (name=="a" and attrs.name))
+        local id=target and ' id="'..target..'"' or ""
         if name=="a" then
             if slash=="/" then return "</a>" end
-            local href=remote(attributes(tag).href,link)
-            if href then return '<a href="'..href:gsub("&","&amp;")..'">' end
-            return "<a>"
+            local fragment=anchor((attrs.href or ""):match("^#(.+)$"))
+            local href=fragment and "#"..fragment or remote(attrs.href,link)
+            if href then return '<a href="'..href:gsub("&","&amp;")..'"'..id..'>' end
+            return "<a"..id..">"
+        end
+        if name=="picture" then
+            picture=slash=="" and {} or nil
+            return ""
+        elseif name=="source" and picture then
+            local options=candidates(attrs,link)
+            for _,src in ipairs(options) do picture[#picture+1]=src end
+            return ""
+        end
+        -- MuPDF has no media player. Keep a poster and a link to the first
+        -- usable source, without downloading the audio or video itself.
+        if name=="video" or name=="audio" then
+            if slash=="/" then player=nil;return "" end
+            player={kind=name,title=attrs.title,poster=attrs.poster}
+        end
+        if player and (name=="source" or name==player.kind) then
+            local src=remote(attrs.src or attrs["data-src"],link)
+            local poster=""
+            if player.poster then
+                poster=insert(candidates({src=player.poster},link))
+                player.poster=nil
+            end
+            if not src then return poster end
+            local label=player.kind=="audio" and "Audio" or "Video"
+            if player.title and player.title:find("%S") then
+                label=label.." · "..util.htmlEscape(util.htmlEntitiesToUtf8(player.title))
+            end
+            media=media or {}
+            media[src]=true
+            player=nil
+            return poster..'<div><a href="'..src:gsub("&","&amp;")..'">'..label..' ↗</a></div>'
+        end
+        -- MuPDF always starts an ordered list at 1. Supply the labels
+        -- explicitly when the source specifies a different starting point.
+        if numbered and (name=="ol" or name=="ul") then
+            if slash=="/" then
+                table.remove(lists)
+            else
+                lists[#lists+1]=name=="ol" and (integer(attrs.start) or 1) or false
+                if name=="ol" then return '<ol class="numbered"'..id..'>' end
+            end
+        elseif name=="li" and slash=="" and lists[#lists] then
+            local n=integer(attrs.value) or lists[#lists]
+            lists[#lists]=n+1
+            return '<li'..id..'>'..n..'. '
         end
         if slash=="" and name=="table" then
-            local role=attributes(tag).role
+            local role=attrs.role
             if role=="presentation" or role=="none" then return '<table role="presentation">' end
         elseif slash=="" and (name=="th" or name=="td") then
-            local a,spans=attributes(tag),""
+            local spans=""
             for _,key in ipairs({"rowspan","colspan"}) do
-                local count=tonumber(a[key])
+                local count=tonumber(attrs[key])
                 if count and count>=2 and count<=64 and count%1==0 then
                     spans=spans.." "..key..'="'..math.floor(count)..'"'
                 end
             end
             return "<"..name..spans..">"
         end
-        if allowed[name] then return "<"..slash..name..">" end
+        if allowed[name] then
+            if name=="table" or name=="tr" or name=="caption" then id="" end
+            return "<"..slash..name..id..">"
+        end
         if name~="img" or slash=="/" then return "" end
-        local a=attributes(tag)
-        if a.style and a.style:lower():match("display%s*:%s*none") then return "" end
         for _,dim in ipairs({"width","height"}) do
-            local value=(a[dim] or ""):lower():gsub("px%s*$","")
+            local value=(attrs[dim] or ""):lower():gsub("px%s*$","")
             if value:match("^%s*[01]%s*$") then return "" end
         end
-        return insert(candidates(a,link))
+        return insert(candidates(attrs,link,picture),attrs.alt)
     end)
     if metadata and #slots==0 then
         local secure=type(metadata.secure)=="table" and metadata.secure or {}
@@ -216,7 +287,8 @@ function Images.prepare(raw,link,metadata)
         end
         html=table.concat(lead)..html
     end
-    return {html=html,slots=slots,count=#slots,loaded=0,links=html:find('<a href=',1,true)~=nil}
+    return {html=html,slots=slots,fallback=fallback,count=#slots,loaded=0,media=media,
+        links=html:find('<a href=',1,true)~=nil}
 end
 
 local function stored(sources,files)
@@ -229,10 +301,18 @@ function Images.render(part,files)
     part.loaded=0
     return (part.html:gsub('<img data%-slot="(%d+)">',function(i)
         local relative=stored(part.slots[tonumber(i)],files)
-        if not relative then return "" end
+        if not relative then return part.fallback[tonumber(i)] or "" end
         part.loaded=part.loaded+1
         return '<img src="'..relative..'">'
     end))
+end
+
+-- An image-only page can still have a description or a media link offline.
+function Images.hasContent(body,link,offline)
+    if body:gsub("<[^>]*>",""):find("%S") then return true end
+    local part=Images.prepare(body,link)
+    if not offline and part.count>0 then return true end
+    return Images.render(part,{}):gsub("<[^>]*>",""):find("%S")~=nil
 end
 
 -- Reject successful HTTP responses that are actually challenge/error pages.

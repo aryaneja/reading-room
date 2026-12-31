@@ -49,7 +49,7 @@ const hints={
   'chevron.left':'Back to stories',article:'Show full text for this publication',
   'article.fill':'Use the feed for this publication',text:'Reading settings',
   'chevron.first':'Previous story','chevron.last':'Next story',
-  mail:'Mark unread','mail.fill':'Mark read',save:'Save to Instapaper','save.fill':'Saved to Instapaper',
+  mail:'Mark unread','mail.fill':'Mark read',check:'Saved to Instapaper',
   'star.empty':'Star article','star.full':'Starred',archive:'Archive article',delete:'Delete article…'
 }
 let controls=[], labels=[], paintingPage=false
@@ -152,7 +152,8 @@ const host={
     ctx.save()
     ctx.globalAlpha=dim ? .28 : 1
     ctx.drawImage(images.get(name),x,y,w,h)
-    const hint=name.startsWith('./icons/') && hints[name.slice('./icons/'.length,-4)]
+    const hint=name==='./instapaper.png'?'Save to Instapaper':
+      name.startsWith('./icons/') && hints[name.slice('./icons/'.length,-4)]
     if(paintingPage && hint && !dim){
       controls.push({x:x+w/2,y:y+h/2,size:w,hint})
     }
@@ -163,7 +164,13 @@ const host={
     for(const a of column.querySelectorAll('a[href]')){
       for(const r of a.getClientRects()){
         const dx=bounds.left+x*scale,dy=bounds.top+y*scale
-        if(dx>=r.left && dx<=r.right && dy>=r.top && dy<=r.bottom)return a.getAttribute('href')
+        if(dx>=r.left && dx<=r.right && dy>=r.top && dy<=r.bottom){
+          const href=a.getAttribute('href')
+          if(!href.startsWith('#'))return href
+          const dest=shadow.getElementById(href.slice(1))?.getClientRects()[0]
+          if(!dest)return -1
+          return Math.floor((dest.left-column.getBoundingClientRect().left+0.5)/bounds.width)
+        }
       }
     }
   },

@@ -11,6 +11,33 @@ local function flatten(html)
     end):gsub("<(/?)caption>","<%1div>"))
 end
 
+-- Closing tags are optional for rows and cells in HTML. Supply them before
+-- measuring the grid so a compact table doesn't collapse into one column.
+local function closeCells(body)
+    local row,cell=false,nil
+    local function finish(withRow)
+        local suffix=cell and "</"..cell..">" or ""
+        cell=nil
+        if withRow and row then row=false; suffix=suffix.."</tr>" end
+        return suffix
+    end
+    local result=body:gsub("<(/?)(t%a+)([^>]*)>",function(s,name,attrs)
+        if name=="td" or name=="th" then
+            if s=="/" then return finish(false) end
+            local prefix=finish(false)
+            cell=name
+            if not row then row=true;prefix=prefix.."<tr>" end
+            return prefix.."<"..name..attrs..">"
+        elseif name=="tr" then
+            local prefix=finish(true)
+            row=s==""
+            return prefix..(row and "<tr>" or "")
+        end
+        return finish(true).."<"..s..name..attrs..">"
+    end)
+    return result..finish(true)
+end
+
 local function grid(body,em)
     local caption=body:match("<caption>(.-)</caption>")
     local prefix=""
@@ -20,6 +47,10 @@ local function grid(body,em)
     end
     local rows,widths,occupied={},{},{}
     local _,expected=body:gsub("<t[dh]%f[^%w][^>]*>","")
+    local _,closed=body:gsub("</t[dh]>","")
+    local _,starts=body:gsub("<tr>","")
+    local _,ends=body:gsub("</tr>","")
+    if expected~=closed or starts~=ends or starts==0 then body=closeCells(body) end
     local parsed=0
     local stacked=false
     for source in body:gmatch("<tr>(.-)</tr>") do

@@ -21,7 +21,7 @@ function Links.extract(html,link)
     html=Images.expandVideos(html):gsub(block("iframe"),""):gsub(block("object"),"")
     local body=html:match(block("article")) or html:match(block("main")) or html:match(block("body")) or html
     if not title then title=body:match(block("h1")) end
-    if not body:gsub("<[^>]*>",""):find("%S") then return false end
+    if not Images.hasContent(body,link) then return false end
     return true,{story_title=(title or link):gsub("<[^>]*>",""):sub(1,512),
         story_permalink=link,story_content=body}
 end
@@ -89,10 +89,12 @@ function Links.menu(reader,target,current)
             end})
         end
     end
-    if current~="save" and Images.youtube(link) then
+    local part=reader.parts and reader.parts[reader.mode]
+    local media=part and part.media and part.media[link]
+    if current~="save" and (media or Images.youtube(link)) then
         local device=require("device")
-        if device.isKindle and device:isKindle() then
-            table.insert(rows,{"Watch on phone · QR code",function()
+        if device.isKindle and device:isKindle() and #link<=2953 then
+            table.insert(rows,{media and "Open on phone · QR code" or "Watch on phone · QR code",function()
                 local size=device.screen:getSize()
                 local edge=math.floor(math.min(size.w,size.h)*.65)
                 UI:show(require("ui/widget/qrmessage"):new{text=link,width=edge,height=edge})

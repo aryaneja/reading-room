@@ -39,7 +39,7 @@ koreader/plugins/readingroom.koplugin/icons/…
 | Where | What to do |
 | --- | --- |
 | NewsBlur | Filter publishers and headlines independently with **Unread** or **All**. Hold a headline to mark it read or unread, or save it to Instapaper. |
-| NewsBlur article | Tap the bookmark to save the original link to Instapaper. It fills in when the save succeeds. The envelope marks a story unread. Tap the document to switch between feed and full text. The choice is remembered per publication. Double arrows switch stories. |
+| NewsBlur article | Tap the Instapaper **I** to save the original link. A checkmark confirms the save. The envelope marks a story unread. Tap the document to switch between feed and full text. The choice is remembered per publication. Double arrows switch stories. |
 | Web links | Tap the article title ↗ or an underlined link for [reading and browser options](#opening-links). Hold a NewsBlur article to save it. |
 | Instapaper article | Tap the star to favourite, the box to archive immediately, or the bin to delete after confirmation. Archive and Delete return you to the collection. |
 | Any article | Tap the left or right side or swipe to turn pages. Tap **Aa** for lighting, dark mode, typeface, size, six bold levels and line spacing. The back arrow returns to headlines. |
@@ -49,11 +49,15 @@ In **Aa**, tap or drag a brightness or warmth bar, or use **−** and **+** for 
 
 Lists show the publication, headline and estimated reading time at 220 words per minute. The estimate uses the service’s word count or the available article text. A short feed excerpt can underestimate the full article. Instapaper articles without counts get estimates once opened. Archiving and deleting update the cached list in place.
 
-### Tables and video
+### Article formatting
+
+Tap a footnote reference to jump to its page when the article supplies a matching anchor. Long URLs and code lines wrap on small screens. If an image has a description, the reader shows it while the image is unavailable. The Instapaper **I** also saves pages opened with **Read here**.
 
 Articles keep headings, quotes, lists, code and tables when the service supplies HTML. Compact tables show the caption above the grid. Wide tables and merged cells use a vertical layout, with short column headings repeated beside the values when possible. Newsletter layout tables flow as ordinary text.
 
 Reading Room replaces recognized YouTube players with a linked thumbnail and caption. Tap the caption or image and choose **Watch on phone · QR code** on Kindle. Scan the code with your phone, then tap the Kindle screen to dismiss it. The link works without a downloaded thumbnail. The article view cannot play video. If NewsBlur full text drops an embed, Reading Room looks for it in the feed. A service may omit the video from both versions.
+
+For HTML audio and video, tap the source link to open it in a browser or show a QR code on Kindle. The reader loads available poster images. Playback depends on the browser or phone, and the media file is never downloaded for offline reading.
 
 ### Opening links
 

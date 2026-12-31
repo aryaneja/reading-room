@@ -84,10 +84,8 @@ local function article(client,news,b)
         end
     end
     if type(body)~="string" then return end
-    if not body:gsub("<[^>]*>",""):find("%S") then
-        if not require("readingroom_images").expandVideos(body):gsub("<[^>]*>",""):find("%S") then return end
-    end
     local link=b.story_permalink or b.permalink or b.url
+    if not require("readingroom_images").hasContent(body,link,true) then return end
     return {id=b.key,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
         story_content=body,full=full,author=type(b.author)=="string" and b.author or nil,
         timestamp=tonumber(b.timestamp or b.pubtime or b.time),source=b.feed_title or

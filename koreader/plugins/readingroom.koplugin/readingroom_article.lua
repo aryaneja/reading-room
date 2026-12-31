@@ -56,6 +56,8 @@ th p,td p { margin:0; }
 .record b { font-family:sans-serif; }
 ul,ol { margin:.5em 0 .8em 1.3em; padding:0; }
 li { margin-bottom:.34em; }
+ol.numbered { list-style-type:none; }
+.image-alt { font:italic .86em sans-serif; color:#444; }
 ]]
 local function notice(s) UI:show(Info:new{text=s,timeout=3}) end
 local function cleanup(root)
@@ -462,8 +464,8 @@ function Reader:barTap(action)
     elseif action=="delete" or action=="archive" then
         self.browser:manage(self.story,action,self)
     elseif action=="save" then
-        if self.bar==newsBar and self.saved then return notice("Already saved to Instapaper.") end
-        require("readingroom_links").menu(self,self.link,self.bar==newsBar and "save" or true)
+        if self.saved then return notice("Already saved to Instapaper.") end
+        require("readingroom_links").menu(self,self.link,"save")
     elseif action=="unread" then
         self.browser:setUnread(self.story,not self.story._roomUnread)
         UI:setDirty(self,"ui")
@@ -517,7 +519,14 @@ function Reader:onGesture(g)
             local part=self.parts[self.mode]
             if (part.links or self.link) and self.box.getLinkByPosition then
                 local ok,hit=pcall(self.box.getLinkByPosition,self.box,{x=g.pos.x-self.margin,y=g.pos.y-self.top})
-                if ok and hit and hit.uri then return require("readingroom_links").menu(self,hit.uri) end
+                if ok and hit then
+                    -- MuPDF resolves local references to zero-based pages.
+                    if hit.page and hit.page>=0 then
+                        if hit.page+1==self.box.page_number then return end
+                        return self:turn(hit.page+1-self.box.page_number)
+                    end
+                    if hit.uri then return require("readingroom_links").menu(self,hit.uri) end
+                end
             end
             self:turn(x<self.w*.36 and -1 or 1)
         end
@@ -535,17 +544,21 @@ function Reader:draw(bb)
     local bar,cy=self.bar,h-barHeight/2
     rect(0,h-barHeight,w,2,light)
     icon("chevron.left",w*bar.back,cy,43)
+    if bar.save then
+        if self.saved then
+            icon("check",w*bar.save,cy,40)
+        else
+            icon(nil,w*bar.save,cy,38,not self.link or self.busy~=nil,self.browser.owner.path.."/instapaper.png")
+        end
+    end
     if bar.mode then
         local s=self.browser.state
         icon(self.story._roomUnread and "mail.fill" or "mail",w*bar.unread,cy,40)
-        icon(self.saved and "save.fill" or "save",w*bar.save,cy,40,not self.link or self.busy~=nil)
         icon("chevron.first",w*bar.prev,cy,41,self.index<=1 or self.busy~=nil)
         icon("chevron.last",w*bar.next,cy,41,(self.index>=#s.stories and not s.more) or self.busy~=nil)
         icon(self.mode=="full" and "article.fill" or "article",w*bar.mode,cy,42)
         if self.request then icon("more",w*bar.mode,cy+31,23) end
-    elseif bar.save then
-        icon("save",w*bar.save,cy,40)
-    else
+    elseif bar.star then
         icon(tonumber(self.story.bookmark.starred)==1 and "star.full" or "star.empty",w*bar.star,cy,41)
         icon("delete",w*bar.delete,cy,41,self.busy~=nil)
         icon("archive",w*bar.archive,cy,41,self.busy~=nil or self.browser.state.id=="archive")

@@ -57,6 +57,7 @@ function Html:setContent(body,css,font)
 end
 function Html:getLinkByPosition(pos)
     local href=host.linkAt and host:linkAt(pos.x,pos.y)
+    if type(href)=="number" then return {page=href} end
     if href then return {uri=href} end
 end
 function Html:setPageNumber(n) self.page_number=n end
@@ -100,8 +101,11 @@ mod["socket.http"]={request=function(opts)
     return 1,200,{}
 end}
 mod["socket.url"]={escape=function(s)return s end}
-mod.util={fixUtf8=function(s)return s end,htmlEntitiesToUtf8=function(s)return s end,
-    htmlEscape=function(s)return (s:gsub("&","&amp;"):gsub("<","&lt;")) end}
+mod.util={fixUtf8=function(s)return s end,
+    htmlEntitiesToUtf8=function(s)
+        return (s:gsub("&lt;","<"):gsub("&gt;",">"):gsub("&quot;",'"'):gsub("&amp;","&"))
+    end,
+    htmlEscape=function(s)return (s:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;")) end}
 mod.rssreader_menu=Widget:extend{}
 function mod.rssreader_menu:handleStoryAction(_,_,action,story,ctx)
     local read=action=="mark_read"
