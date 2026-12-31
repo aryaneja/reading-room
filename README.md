@@ -86,7 +86,7 @@ Reading Room asks KOReader to reconnect automatically when a request needs Wi-Fi
 
 ## Accounts and privacy
 
-The service plugins handle sign-in. Reading Room uses their existing sessions and syncs actions such as marking stories read, archiving articles and saving Instapaper progress. Opening an article can contact third-party image hosts. **Read here** and browsers contact the linked website. Reading preferences are stored in KOReader settings. The reader keeps recent articles in memory and uses temporary files for images and fonts. Downloads store unencrypted text and URLs in account-specific `readingroom-*.json` files and `readingroom-*.json.articles/` folders under KOReader’s settings folder. Keep that folder private.
+The service plugins handle sign-in. Reading Room uses their existing sessions and syncs actions such as marking stories read, archiving articles and saving Instapaper progress. Opening an article can contact third-party image hosts. **Read here** and browsers contact the linked website. Reading preferences are stored in KOReader settings. The reader keeps recent articles in memory and uses temporary font files. With automatic downloads enabled, image files are cached locally by account. Opening a story can preload images for the next available article. Clear downloads to remove the cached images. Downloads store unencrypted text and URLs in account-specific `readingroom-*.json` files and `readingroom-*.json.articles/` folders under KOReader’s settings folder. Keep that folder private.
 
 When reporting a problem, share the plugin versions and steps to reproduce it. Remove account details, tokens, device serial numbers and personal stories from screenshots and logs.
 

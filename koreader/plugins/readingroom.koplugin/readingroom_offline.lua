@@ -27,6 +27,8 @@ local function account(owner,service)
     end
 end
 
+Offline.account=account
+
 local function load(owner,service)
     local _,id=account(owner,service)
     if not id then return end
@@ -39,6 +41,11 @@ function Offline.instapaperBody(owner,bookmark)
     if not id then return end
     local html=store.body(store.location("instapaper",id),{id=tostring(bookmark)})
     if html and html:find("%S") then return html end
+end
+
+function Offline.snapshot(owner,service)
+    local ok,snapshot,file=pcall(load,owner,service)
+    if ok then return snapshot,file end
 end
 
 function Offline.instapaperItems(owner)
@@ -108,7 +115,7 @@ local function article(client,news,b)
     if type(body)~="string" then return end
     local link=b.story_permalink or b.permalink or b.url
     if not require("readingroom_images").hasContent(body,link,true) then return end
-    local item={id=b.key,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
+    local item={id=b.key,feed=news and tostring(b.story_feed_id or b.feed_id or "") or nil,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
         story_content=body,full=full,author=type(b.author)=="string" and b.author or nil,
         timestamp=tonumber(b.timestamp or b.pubtime or b.time),source=b.feed_title or
             (link and link:match("^https?://([^/]+)")) or (news and "NewsBlur" or "Instapaper")}
@@ -174,7 +181,12 @@ local function start(owner,service,auto,force)
             stop("Can’t save downloads. Check free space.")
             return false
         end
-        if complete then store.prune(file,stories) end
+        if complete then
+            store.prune(file,stories)
+            local Cache=require("readingroom_cache")
+            local cache=Cache.forService(owner,service)
+            if cache then job(function()Cache.trim(cache);return true end,function()end) end
+        end
         return true
     end
     local function run(work,done)
@@ -200,6 +212,16 @@ local function start(owner,service,auto,force)
                 added=added+1
                 local cached=existing[key]
                 if cached and not news then bookmarkMetadata(cached,b) end
+                if news then
+                    local state=client._roomState
+                    local feed=tostring(b.story_feed_id or b.feed_id or "")
+                    local node=state and state.feeds and state.feeds[feed]
+                    if node then b.feed_title=node.title end
+                    if cached then
+                        cached.feed=feed
+                        cached.source=b.feed_title or cached.source
+                    end
+                end
                 local feed=tostring(b.story_feed_id or b.feed_id or "")
                 b.wantFull=news and G_reader_settings:readSetting("readingroom_full_text_"..feed)==true
                 if not cached or not store.exists(file,cached) or (b.wantFull and not cached.full) then
@@ -286,7 +308,7 @@ function Offline.list(owner,service,page)
             for k,v in pairs(item) do article[k]=v end
             article.story_content=store.body(file,item)
             if not article.story_content then return notice("Missing text. Refresh your downloads.") end
-            local browser={owner=owner,section="offline",back=function() Offline.list(owner,service,page) end}
+            local browser={owner=owner,section="offline",service=service,back=function() Offline.list(owner,service,page) end}
             if not require("readingroom_article").open(browser,article,item.source,View.painter,i) then
                 notice("Couldn’t open the saved text.")
             end
@@ -330,7 +352,10 @@ function Offline.menu(owner)
                 for service in pairs(names) do
                     if owner.downloads then owner.downloads[service]=nil end
                     local _,id=account(owner,service)
-                    if id then store.remove(store.location(service,id)) end
+                    if id then
+                        store.remove(store.location(service,id))
+                        pcall(require("readingroom_cache").clear,service,id)
+                    end
                 end
             end}})
         end}

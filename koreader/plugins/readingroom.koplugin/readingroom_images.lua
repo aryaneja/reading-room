@@ -341,7 +341,7 @@ local function valid(item)
 end
 
 -- Separate staging directories keep a retry from removing successful files.
-function Images.download(part,files,paths,link)
+function Images.download(part,files,paths,link,cache)
     local fetched={}
     for attempt,dir in ipairs(paths) do
         local tags,seen={},{}
@@ -358,7 +358,10 @@ function Images.download(part,files,paths,link)
         local ok,_,assets=pcall(Assets.downloadAndRewrite,table.concat(tags),link,dir,{workers=2})
         if ok and assets then
             for _,item in ipairs(assets.downloads or {}) do
-                if seen[item.url] and valid(item) then fetched[item.url]=item.relative_src end
+                if seen[item.url] and valid(item) then
+                    local ok,path=pcall(require("readingroom_cache").keep,cache,item)
+                    fetched[item.url]=ok and path or item.relative_src
+                end
             end
         end
     end

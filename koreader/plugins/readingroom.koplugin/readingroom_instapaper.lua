@@ -117,7 +117,8 @@ end
 function Browser:showDownloads()
     local state=self.state
     if state.id~="unread" or not current(self.plugin,self.cache) then return false end
-    local items=Offline.instapaperItems(self.owner)
+    local snapshot=Offline.snapshot(self.owner,"instapaper")
+    local items=snapshot and snapshot.stories
     if not items or #items==0 then return false end
     local pending=self.plugin.getPendingProgress and self.plugin:getPendingProgress() or {}
     state.stories,state.seen={},{}
@@ -207,7 +208,7 @@ function Browser:fetch(append,reader,refill)
             elseif n%self.pageSize==0 then self:page(false,1) end
         elseif not self.cache.folderTime or os.time()-self.cache.folderTime>=600 then self:folders() end
     end,false,function()
-        return not append and #state.stories==0 and self:showDownloads()
+        return not append and (state.downloaded or (#state.stories==0 and self:showDownloads()))
     end)
 end
 
@@ -221,8 +222,8 @@ function Browser:select(id)
     state.rightPage=math.min(state.rightPage,math.max(1,math.ceil(#state.stories/self.pageSize)))
     self:invalidate()
     if not state.updated or state.used-state.updated>=600 then
-        if id=="unread" and Network.isConnected and not Network:isConnected()
-            and (state.downloaded or self:showDownloads()) then return end
+        if id=="unread" and (state.downloaded or (#state.stories==0 and self:showDownloads()))
+            and Network.isConnected and not Network:isConnected() then return end
         self:fetch(false)
     end
 end

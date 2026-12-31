@@ -8,6 +8,7 @@ local Info = require("ui/widget/infomessage")
 local BB = require("ffi/blitbuffer")
 local Network = require("ui/network/manager")
 local Assets = require("rssreader_html_resources")
+local Cache=require("readingroom_cache")
 local Images = require("readingroom_images")
 local Tables = require("readingroom_tables")
 local Fonts = require("readingroom_fonts")
@@ -83,6 +84,7 @@ function Reader:init()
     self.depth=self.browser.depth
     self.files,self.roots={},{}
     self.base=Assets.ensureBaseDirectory()
+    self.cache=Cache.forService(self.browser.owner,self.browser.service or self.browser.section)
     self.spacing=G_reader_settings:readSetting(spacingSetting)
     if not spacing[self.spacing] then self.spacing=2 end
     local bold=G_reader_settings:readSetting(boldSetting)
@@ -122,6 +124,7 @@ function Reader:layout(mode,font)
         local metadata=story._roomImages
         if mode=="full" and story._roomFullImages then metadata=story._roomFullImages end
         self.parts[mode]=Images.prepare(raw,self.link,metadata)
+        Cache.lookup(self.cache,self.parts[mode],self.files)
     end
     local part=self.parts[mode]
     local body=Tables.render(Images.render(part,self.files),(self.dimen.w-2*self.margin)/round(font*self.scale))
@@ -268,7 +271,7 @@ function Reader:loadImages()
     end
     self.downloading=part
     job(function()
-        return Images.download(part,self.files,paths,self.link)
+        return Images.download(part,self.files,paths,self.link,self.cache)
     end,function(ok,files)
         self.downloading=nil
         for _,dir in ipairs(paths) do
@@ -289,6 +292,25 @@ function Reader:loadImages()
                 self:layout(mode,self.font)
             end
         end)
+    end)
+end
+
+-- Prefetch only the neighbour's existing text and images, never mark it read.
+function Reader:preload()
+    local browser=self.browser
+    if not self.cache or not UI.scheduleIn or not browser.state then return end
+    local nextStory=browser.state.stories[self.index+1]
+    if not nextStory then return end
+    UI:scheduleIn(1,function()
+        if self.closed or self.downloading or (Network.isConnected and not Network:isConnected()) then return end
+        job(function()
+            local body=nextStory._roomFull or nextStory.story_content
+            if nextStory.bookmark then
+                body=require("readingroom_offline").instapaperBody(browser.owner,nextStory.bookmark.bookmark_id)
+            end
+            Cache.warm(self.cache,body,nextStory.story_permalink or nextStory.permalink,nextStory._roomImages)
+            return true
+        end,function()end)
     end)
 end
 
@@ -587,6 +609,7 @@ function Reader.open(browser,story,publisher,painter,index,previous)
     if not cached and not view:layout("feed",view.font) then return false end
     if previous then previous:close() end
     UI:show(view,"ui")
+    view:preload()
     UI:nextTick(function()
         if view.closed then return end
         browser.owner:attempt(function()

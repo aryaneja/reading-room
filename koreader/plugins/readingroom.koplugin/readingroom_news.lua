@@ -10,6 +10,8 @@ local utils = require("rssreader_menu_utils")
 local sync = require("rssreader_offline_sync")
 local logger = require("logger")
 
+local Network=require("ui/network/manager")
+local Offline=require("readingroom_offline")
 local Browser = View:extend{section="newsblur"}
 local News = {}
 local sourceSetting = "readingroom_unread_publishers"
@@ -51,6 +53,36 @@ local function indexTree(root)
     local roots = visit(root.children, "")
     feeds[aggregate] = {id=aggregate,title="All unread", count=total}
     return roots, feeds, order
+end
+
+-- Rebuild an immediately usable publisher list from the offline index.
+-- Text stays in separate files until the corresponding headline is tapped.
+local function downloaded(owner)
+    local snapshot,file=Offline.snapshot(owner,"newsblur")
+    if not snapshot or #snapshot.stories==0 then return end
+    local all={id=aggregate,title="All unread",count=0}
+    local s={cache={},updated=0,roots={},feeds={[aggregate]=all},stories={},leftPage=1,rightPage=1,
+        collapsed={},filter="unread",id=aggregate,apiPage=1,file=file,more=false}
+    for _,item in ipairs(snapshot.stories) do
+        local id=item.feed or item.id:match("^(%d+):")
+        if id and id~="" then
+            local node=s.feeds[id]
+            if not node then
+                node={id=id,title=item.source or id,count=0}
+                s.feeds[id]=node
+                table.insert(s.roots,node)
+            end
+            node.count=node.count+1
+            all.count=all.count+1
+            local story={story_hash=item.id,story_feed_id=id,story_title=item.story_title,story_permalink=item.story_permalink,
+                timestamp=item.timestamp,author=item.author,word_count=item.word_count,_roomUnread=true,download=item}
+            utils.setStoryReadState(story,false)
+            table.insert(s.stories,story)
+        end
+    end
+    if #s.stories==0 then return end
+    s.downloads=s.stories
+    return s
 end
 
 function Browser:visibleSources()
@@ -224,6 +256,15 @@ end
 function Browser:loadFeed(id,filter)
     local s=self.state
     if s.id==id and s.filter==filter and not s.failed and (self.pending or (s.apiPage or 0)>0) then return end
+    if s.downloads then
+        s.stories,s.id,s.filter,s.rightPage={},id,filter,1
+        for _,story in ipairs(s.downloads) do
+            if (id==aggregate or story.story_feed_id==id) and (filter=="all" or story._roomUnread) then
+                table.insert(s.stories,story)
+            end
+        end
+        return self:invalidate()
+    end
     remember(s)
     self.ticket=(self.ticket or 0)+1
     self.queued,self.waitingReader=nil,nil
@@ -438,10 +479,16 @@ function Browser:article(i, hold, previous)
         })
     else
         local feed=s.feeds[tostring(story.story_feed_id or story.feed_id or s.id)]
+        if story.download then
+            local body=require("readingroom_store").body(s.file,story.download)
+            if not body then return notify("Missing text. Refresh your downloads.") end
+            story.story_content=body
+        end
         local ok,opened=pcall(function()
             return require("readingroom_article").open(self,story,
                 feed and feed.title or story.feed_title or "NewsBlur",View.painter,i,previous)
         end)
+        if story.download then story.story_content=nil end
         if ok and opened then
             s.rightPage=math.ceil(i/self.pageSize)
             self:setUnread(story,false)
@@ -556,6 +603,47 @@ function Browser:paintTo(bb)
     end
 end
 
+function Browser:refreshSaved()
+    local old=self.state
+    if not old or not old.downloads or self.updating then return end
+    local id,filter=old.id,old.filter
+    self.updating=true
+    runJob(function()
+        local ok,tree=self.client:buildTree(true)
+        if not ok then return false end
+        local roots,feeds=indexTree(tree)
+        local target=id==aggregate and filter=="all" and "__newsblur_all_feeds__" or id
+        local success,result=Images.fetchStories(self.client,target,{page=1,read_filter=filter})
+        if not success or not result then return false end
+        return true,{roots=roots,feeds=feeds,result=result}
+    end,function(ok,data)
+        self.updating=nil
+        if not ok or self.state~=old or old.id~=id or old.filter~=filter or not data.feeds[id]
+            or old.rightPage~=1 or UI:getTopmostVisibleWidget()~=self then return end
+        local s={cache={},updated=os.time(),roots=data.roots,feeds=data.feeds,stories={},seen={},
+            leftPage=1,rightPage=1,collapsed={},id=id,filter=filter,apiPage=1}
+        local function relink(nodes)
+            for i,node in ipairs(nodes) do
+                if node.folder then relink(node.children) else nodes[i]=s.feeds[node.id] end
+            end
+        end
+        relink(s.roots)
+        for _,story in ipairs(data.result.stories or {}) do
+            if utils.appendUniqueStory(s.stories,s.seen,story) then
+                utils.normalizeStoryLink(story)
+                story._roomUnread=utils.isUnread(story)
+            end
+        end
+        s.batchSize=#s.stories
+        s.more=s.batchSize>0 and data.result.more_stories~=false and data.result.more_stories~=0
+        self.state,self.client._roomState=s,s
+        self:revealSelection()
+        self:invalidate()
+    end)
+end
+
+function Browser:onNetworkConnected() self:refreshSaved() end
+
 function News.show(owner,account,state)
     local rss=owner.ui.rssreader
     local client,err=rss.accounts:getNewsBlurClient(account)
@@ -563,9 +651,14 @@ function News.show(owner,account,state)
     local prior=client._roomState
     if not state and prior and os.time()-prior.updated<600 and prior.apiPage and prior.apiPage>0
         and not sync.shouldSyncBeforeOpen(account.name) then state=prior end
+    if not state then state=downloaded(owner) end
     local browser=Browser:new{owner=owner,rss=rss,account=account,client=client,state=state}
     UI:show(browser,"ui")
-    if not state then browser:refresh() end
+    if not state then browser:refresh()
+    elseif state.downloads then
+        client._roomState=state
+        if not Network.isConnected or Network:isConnected() then browser:refreshSaved() end
+    end
     return browser
 end
 
