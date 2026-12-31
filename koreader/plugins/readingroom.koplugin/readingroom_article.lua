@@ -8,20 +8,21 @@ local Info = require("ui/widget/infomessage")
 local BB = require("ffi/blitbuffer")
 local Network = require("ui/network/manager")
 local Assets = require("rssreader_html_resources")
-local sanitize = require("rssreader_html_sanitizer").sanitize
+local Images = require("readingroom_images")
+local Fonts = require("readingroom_fonts")
 local url = require("socket.url")
 local util = require("util")
 local job = require("readingroom_job")
 local Reader = Input:extend{covers_fullscreen=true}
 local black,white,gray,light=BB.COLOR_BLACK,BB.COLOR_WHITE,BB.COLOR_GRAY_4,BB.COLOR_GRAY_B
 local setting="readingroom_news_text_size"
-local families={"serif","sans-serif","monospace"}
+local families=Fonts.list()
 local spacing={"1.18","1.38","1.62"}
 local familySetting="readingroom_news_font_family"
 local spacingSetting="readingroom_news_line_spacing"
 local boldSetting="readingroom_news_bold"
-local panelHeight=252
-local imageTag="<%s*[Ii][Mm][Gg][^>]*>"
+local extraRows=78*math.floor((#families-1)/3)
+local panelHeight=252+extraRows
 local sequence=0
 local css=[[
 @page { margin: 0; }
@@ -40,50 +41,28 @@ ul,ol { margin:.5em 0 .8em 1.3em; padding:0; }
 li { margin-bottom:.34em; }
 ]]
 local function notice(s) UI:show(Info:new{text=s,timeout=3}) end
+local function cleanup(root)
+    -- An unused retry directory may never have been created.
+    if require("libs/libkoreader-lfs").attributes(root,"mode")=="directory" then
+        pcall(Assets.cleanupAssets,root)
+    end
+end
 local function round(n) return math.floor(n+.5) end
 local function escape(s)
     return (util.htmlEscape(util.htmlEntitiesToUtf8(tostring(s or ""))))
 end
-local allowed={}
-for tag in ("article section main div span p br hr blockquote pre code em i b u strong small sub sup s del ins mark ol ul li dl dt dd h1 h2 h3 h4 h5 h6 figure figcaption table tr th td thead tbody tfoot"):gmatch("%w+") do
-    allowed[tag]=true
-end
-
--- Keep article structure but discard publisher styling and external
--- resources. Only the explicit image action can download anything.
-local function prepare(raw,link)
-    local count=0
-    local html=(sanitize(raw) or ""):gsub("<!%-%-.-%-%->","")
-    html=html:gsub("<[^>]+>",function(tag)
-        local slash,name=tag:match("^<%s*(/?)%s*([%w]+)")
-        if not name then return "" end
-        name=name:lower()
-        if allowed[name] then return "<"..slash..name..">" end
-        if name~="img" or slash=="/" then return "" end
-        if tag:match('%swidth%s*=%s*["\']?1[%s"\'>/]') or tag:match('%sheight%s*=%s*["\']?1[%s"\'>/]') then return "" end
-        local src=tag:match([[%sdata%-src%s*=%s*["']([^"']+)]])
-            or tag:match([[%sdata%-original%s*=%s*["']([^"']+)]])
-            or tag:match([[%sdata%-lazy%-src%s*=%s*["']([^"']+)]])
-            or tag:match([[%s[Ss][Rr][Cc]%s*=%s*["']([^"']+)]])
-            or tag:match([[%s[Ss][Rr][Cc]%s*=%s*([^%s"'>]+)]])
-        if not src then return "" end
-        src=util.htmlEntitiesToUtf8(src)
-        if src:match("^[%a][%w+%.%-]*:") and not src:match("^https?://") then return "" end
-        if not src:match("^https?://") and link then src=url.absolute(link,src) end
-        if not src or not src:match("^https?://") or src:find('[%c"<>]') then return "" end
-        count=count+1
-        return '<img src="'..src..'">'
-    end)
-    return {html=html,count=count}
-end
-
 function Reader:init()
     self.dimen=Screen:getSize()
     self.scale=math.min(self.dimen.w/1000,self.dimen.h/880)
     self.w,self.h=self.dimen.w/self.scale,self.dimen.h/self.scale
     self.margin=round(math.min(88,self.w*.047)*self.scale)
-    self.family=G_reader_settings:readSetting(familySetting)
-    if not families[self.family] then self.family=1 end
+    local selected=G_reader_settings:readSetting(familySetting)
+    self.family=1
+    for i,item in ipairs(families) do
+        if item.name==selected then self.family=i end
+    end
+    self.files,self.roots={},{}
+    self.base=Assets.ensureBaseDirectory()
     self.spacing=G_reader_settings:readSetting(spacingSetting)
     if not spacing[self.spacing] then self.spacing=2 end
     self.bold=G_reader_settings:readSetting(boldSetting)==true
@@ -104,21 +83,32 @@ function Reader:layout(mode,pictures,font)
     local story=self.story
     if not self.parts[mode] then
         local raw=mode=="full" and story._roomFull or story.story_content or story.content or ""
-        self.parts[mode]=prepare(raw,self.link)
+        local metadata=story._roomImages
+        if mode=="full" and story._roomFullImages then metadata=story._roomFullImages end
+        self.parts[mode]=Images.prepare(raw,self.link,metadata)
     end
     local part=self.parts[mode]
-    local body=pictures and part.localHtml or part.html:gsub(imageTag,"")
+    local body=Images.render(part,self.files,pictures)
+    pictures=pictures and part.loaded>0
     if not body:gsub("<[^>]*>",""):find("%S") and not pictures then
-        body=part.count>0 and "<p>Tap Images to view this story.</p>" or "<p>No article text here. Try Full text.</p>"
+        body=part.count>0 and "<p>This story contains images only.</p>" or "<p>No article text here. Try Full text.</p>"
     end
     local top=round((114+(self.options and panelHeight or 0))*self.scale)
     local box=Html:new{dialog=self,dimen=Geom:new{x=0,y=0,w=self.dimen.w-2*self.margin,
         h=self.dimen.h-top-round(96*self.scale)}}
     local ok=pcall(function()
-        local style=css.."body {font-family:"..families[self.family]..";line-height:"..spacing[self.spacing]..
+        local declarations,family=Fonts.style(families[self.family],self.base)
+        if not declarations then
+            declarations,family="","serif"
+            if not self.warnedFont then
+                self.warnedFont=true
+                notice("Couldn’t load the selected font. Using the default serif.")
+            end
+        end
+        local style=declarations..css.."body {font-family:"..family..";line-height:"..spacing[self.spacing]..
             ";font-weight:"..(self.bold and "bold" or "normal")..";}"
         if pictures then style=style.."img { max-height:"..math.floor(box.dimen.h*.83).."pt; }" end
-        box:setContent(self.header..body,style,round(font*self.scale),false,false,pictures and part.base or nil)
+        box:setContent(self.header..body,style,round(font*self.scale),false,false,self.base)
         assert(box.page_count>0)
         local old=self.box
         if old and self.mode==mode then
@@ -134,6 +124,7 @@ function Reader:layout(mode,pictures,font)
         return false
     end
     if self.box then self.box:free() end
+    if pictures then part.hidden=nil end
     self.top=top
     self.box,self.mode,self.pictures,self.font=box,mode,pictures,font
     story._roomMode=mode
@@ -144,7 +135,7 @@ end
 function Reader:fullText()
     if self.mode=="full" then return end
     local story=self.story
-    if story._roomFull then return self:layout("full",false,self.font) end
+    if story._roomFull then return self:showMode("full") end
     local hash=story.story_hash or story.hash
     if not hash then return notice("NewsBlur has no full-text reference for this story.") end
     local client=self.browser.client
@@ -158,57 +149,95 @@ function Reader:fullText()
                 method="GET",follow_redirects=false,redirect=false}
             if not ok or type(data)~="table" or data.failed==true or data.failed==1
                 or type(data.original_text)~="string" or not data.original_text:find("%S") then return false end
-            return true,data.original_text
-        end,function(ok,html)
-            if ok then story._roomFull=html end
+            return true,{text=data.original_text,secure=data.secure_image_urls,original=data.image_urls}
+        end,function(ok,result)
+            if ok then
+                story._roomFull=result.text
+                if type(result.secure)=="table" or type(result.original)=="table" then
+                    story._roomFullImages={secure=result.secure,original=result.original}
+                end
+            end
             if self.closed then return end
             self.busy=nil
             UI:setDirty(self,"ui")
             if not ok then return notice("NewsBlur couldn’t retrieve the full article. The feed version is still here.") end
-            self.browser.owner:attempt(function() self:layout("full",false,self.font) end)
+            self.browser.owner:attempt(function() self:showMode("full") end)
         end)
     end)
 end
 
-function Reader:images()
+-- Feed and full text share downloaded files. Only the active article can
+-- repaint, even if a slow request finishes after switching stories.
+function Reader:showMode(mode)
+    if self:layout(mode,true,self.font) then self:loadImages() end
+end
+
+function Reader:loadImages(manual)
+    if self.closed or self.downloading then return end
     local mode=self.mode
     local part=self.parts[mode]
-    if self.pictures or part.localHtml then return self:layout(mode,not self.pictures,self.font) end
-    if part.count==0 then return notice("No linked images in this version.") end
-    Network:runWhenConnected(function()
-        if self.closed or self.busy or mode~=self.mode then return end
-        local base=Assets.ensureBaseDirectory()
-        if not base then return notice("Can’t open the image cache.") end
+    if part.hidden or part.loaded==part.count then return end
+    if not manual and Network.isConnected and not Network:isConnected() then
+        return
+    end
+    if not self.base then
+        self.base=Assets.ensureBaseDirectory()
+        if not self.base then
+            if manual then notice("Can’t open the image cache.") end
+            return
+        end
+    end
+    local paths={}
+    for i=1,2 do
         sequence=sequence+1
-        local paths=Assets.prepareAssetPaths(base,"room_"..os.time().."_"..sequence)
-        if not paths then return notice("Can’t open the image cache.") end
-        self.busy="Getting images…"
-        UI:setDirty(self,"ui")
-        job(function()
-            local html,assets=Assets.downloadAndRewrite(part.html,self.link,paths,{workers=2})
-            if not assets or not assets.downloads or #assets.downloads==0 then return false end
-            local files={}
-            for _,item in ipairs(assets.downloads) do files[item.relative_src]=true end
-            html=html:gsub(imageTag,function(tag)
-                local src=tag:match('src="([^"]+)"')
-                if src and files[src] then return '<img src="'..src..'">' end
-                return ""
-            end)
-            return true,html
-        end,function(ok,html)
-            self.busy=nil
-            if not ok or self.closed then
-                Assets.cleanupAssets(paths.assets_root)
-                if not self.closed then
-                    UI:setDirty(self,"ui")
-                    notice("No images downloaded. You can keep reading.")
-                end
-                return
+        paths[i]=Assets.prepareAssetPaths(self.base,"room_"..os.time().."_"..sequence)
+        if not paths[i] then return end
+    end
+    self.downloading=part
+    UI:setDirty(self,"ui")
+    job(function()
+        return Images.download(part,self.files,paths,self.link)
+    end,function(ok,files)
+        self.downloading=nil
+        for _,dir in ipairs(paths) do
+            if self.closed or not ok or not next(files) then
+                cleanup(dir.assets_root)
+            else
+                table.insert(self.roots,dir.assets_root)
             end
-            part.root,part.base,part.localHtml=paths.assets_root,base,html
-            self.browser.owner:attempt(function() self:layout(mode,true,self.font) end)
+        end
+        if self.closed then return end
+        self.browser.owner:attempt(function()
+            if ok then
+                for src,file in pairs(files) do self.files[src]=file end
+            end
+            if self.mode~=mode then
+                self:showMode(self.mode)
+            elseif not part.hidden and ok and next(files) then
+                self:layout(mode,true,self.font)
+            end
+            UI:setDirty(self,"ui")
+            if manual and self.mode==mode and part.loaded<part.count then
+                notice("Some images are unavailable. Tap Retry to try again.")
+            end
         end)
     end)
+end
+
+function Reader:onNetworkConnected()
+    local part=self.parts[self.mode]
+    if not self.closed and part and part.loaded<part.count then self:loadImages() end
+end
+
+function Reader:images()
+    local part=self.parts[self.mode]
+    if part.count==0 then return notice("No linked images in this version.") end
+    if self.downloading then return notice("Images are downloading in the background.") end
+    if part.loaded<part.count then
+        Network:runWhenConnected(function() self:loadImages(true) end)
+    elseif self:layout(self.mode,not self.pictures,self.font) then
+        part.hidden=not self.pictures
+    end
 end
 
 function Reader:turn(step)
@@ -226,7 +255,7 @@ end
 function Reader:onCloseWidget()
     self.closed=true
     if self.box then self.box:free(); self.box=nil end
-    for _,part in pairs(self.parts) do if part.root then Assets.cleanupAssets(part.root) end end
+    for _,root in ipairs(self.roots) do cleanup(root) end
 end
 function Reader:onSetDimensions() self:close() end
 function Reader:toggleOptions()
@@ -242,7 +271,7 @@ function Reader:change(field,key,value)
     if old==value then return end
     self[field]=value
     if self:layout(self.mode,self.pictures,self.font) then
-        G_reader_settings:saveSetting(key,value)
+        G_reader_settings:saveSetting(key,field=="family" and families[value].name or value)
     else
         self[field]=old
     end
@@ -266,18 +295,25 @@ function Reader:drawOptions(text,rect)
             end,faces and faces[i])
         end
     end
-    row("Typeface",109,{"Serif","Sans","Mono"},"family",familySetting,
-        {"NotoSerif-Regular.ttf","cfont","DroidSansMono.ttf"})
-    row("Spacing",187,{"Compact","Normal","Wide"},"spacing",spacingSetting)
-    text("Size","cfont",24,34,296,left-46)
-    button(left,265,span*.62,"A-",false,function()
+    text("Typeface","cfont",24,34,140,left-46)
+    for i,item in ipairs(families) do
+        local x=left+((i-1)%3)*span
+        local y=109+math.floor((i-1)/3)*78
+        button(x,y,span-6,item.name,self.family==i,function()
+            self:change("family",familySetting,i)
+        end,item.face)
+    end
+    row("Spacing",187+extraRows,{"Compact","Normal","Wide"},"spacing",spacingSetting)
+    local y=265+extraRows
+    text("Size","cfont",24,34,y+31,left-46)
+    button(left,y,span*.62,"A-",false,function()
         self:change("font",setting,math.max(23,self.font-2))
     end)
-    text(tostring(self.font),"tfont",25,left+span*.91,296,span*.53,"center")
-    button(left+span*1.20,265,span*.62,"A+",false,function()
+    text(tostring(self.font),"tfont",25,left+span*.91,y+31,span*.53,"center")
+    button(left+span*1.20,y,span*.62,"A+",false,function()
         self:change("font",setting,math.min(43,self.font+2))
     end)
-    button(left+span*2,265,span-6,"Bold",self.bold,function()
+    button(left+span*2,y,span-6,"Bold",self.bold,function()
         self:change("bold",boldSetting,not self.bold)
     end)
     rect(0,90+panelHeight,self.w,2,black)
@@ -313,7 +349,7 @@ function Reader:onGesture(g)
             if x>=self.w-195 then self:toggleOptions()
             elseif x>=self.w-422 then self:images()
             elseif x>=self.w*.4-19 then self:fullText()
-            elseif self.mode~="feed" then self:layout("feed",false,self.font) end
+            elseif self.mode~="feed" then self:showMode("feed") end
         end
     end)
     return true
@@ -333,9 +369,12 @@ function Reader:draw(bb)
     end
     tab("feed","Feed",w*.4-94,112)
     tab("full","Full text",w*.4+70,152)
-    local n=self.parts[self.mode].count
+    local part=self.parts[self.mode]
+    local n=part.count
+    local label=n==0 and "Images" or part.loaded==n and "Images "..n
+        or self.downloading and "Loading…" or "Retry "..(n-part.loaded)
     icon(nil,w-382,45,37,n==0,self.browser.owner.path.."/picture.svg")
-    text("Images"..(n>0 and " "..n or ""),"tfont",22,w-352,45,148,nil,n>0 and black or light)
+    text(label,"tfont",22,w-352,45,148,nil,n>0 and black or light)
     if self.pictures then rect(w-400,84,186,6,black) end
     rect(w-196,23,2,44,light)
     text(self.options and "Done" or "Aa","NotoSerif-Bold.ttf",31,w-101,45,164,"center")
@@ -374,6 +413,9 @@ function Reader.open(browser,story,publisher,painter,index,previous)
     if not view:layout(story._roomMode or "feed",false,view.font) then return false end
     if previous then previous:close() end
     UI:show(view,"ui")
+    UI:nextTick(function()
+        if not view.closed then browser.owner:attempt(function() view:loadImages() end) end
+    end)
     return true
 end
 return Reader

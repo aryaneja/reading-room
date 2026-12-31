@@ -2,14 +2,18 @@ import {readFileSync} from 'node:fs'
 
 export const plugin = 'koreader/plugins/readingroom.koplugin'
 export const read = path => readFileSync(path, 'utf8')
-export function source() {
+export function modules() {
   // Each reset gets fresh modules, just like a KOReader restart.
-  const files = ['fixtures','main','readingroom_news','readingroom_article']
+  const files = ['fixtures','main','readingroom_news','readingroom_fonts','readingroom_images','readingroom_article']
   return files.map(name => {
     const path = name === 'fixtures' ? 'preview' : plugin
     return `package.loaded.${name}=nil
 package.preload.${name}=function(...)
 ${read(path+'/'+name+'.lua')}
 end\n`
-  }).join('') + read('preview/runtime.lua')
+  }).join('')
+}
+
+export function source() {
+  return modules() + read('preview/runtime.lua')
 }

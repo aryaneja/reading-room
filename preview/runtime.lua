@@ -3,6 +3,7 @@
 local _,host,width,height=...
 local mod=package.loaded
 local client=require("fixtures")
+mod.fontlist={browserFont=function(name)return host.hasFont and host:hasFont(name)end}
 local function noop() end
 local function immediate(_,fn) fn() end
 local function onlyKindle() host:notice("This action uses a Kindle plugin outside the preview.") end
@@ -92,7 +93,7 @@ mod.rssreader_html_resources={
     ensureBaseDirectory=function()return "." end,
     prepareAssetPaths=function()return {assets_root="."} end,
     downloadAndRewrite=function(html)
-        return html:gsub("https://example%.invalid/rail%.svg","rail.svg"),{downloads={{relative_src="rail.svg"}}}
+        return html:gsub("https://example%.invalid/rail%.svg","rail.svg"),{downloads={{url="https://example.invalid/rail.svg",relative_src="rail.svg"}}}
     end,cleanupAssets=noop,
 }
 mod["libs/libkoreader-lfs"]={attributes=function()return "file"end}

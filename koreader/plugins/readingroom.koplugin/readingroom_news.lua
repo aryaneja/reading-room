@@ -1,5 +1,6 @@
 -- NewsBlur browser and per-session list cache. Accounts stay in RSS Reader.
 local runJob = require("readingroom_job")
+local Images = require("readingroom_images")
 local Icon = require("ui/widget/iconwidget")
 local UI = require("ui/uimanager")
 local Input = require("ui/widget/container/inputcontainer")
@@ -286,7 +287,7 @@ function Browser:fetchBatch(advance,reader)
         if not current() then return end
         self.busy=true
         runJob(function()
-            return self.client:fetchStories(id,{read_filter=filter,page=page})
+            return Images.fetchStories(self.client,id,{read_filter=filter,page=page})
         end,function(ok,result)
             self.busy=nil
             local nextJob=self.queued

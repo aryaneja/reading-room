@@ -25,6 +25,12 @@ The desktop preview runs the plugin's actual Lua home, browser, article layout a
 
 The preview substitutes synthetic stories, local artwork, a canvas and browser HTML columns for the network, device screen and MuPDF. Font metrics and page breaks may differ. Confirm e-ink refresh, speed, sync, image downloads and real full-text retrieval on the device. Instapaper, offline mode, long-press menus and the rest of KOReader are outside the simulator. The preview has no access to account settings and makes no requests to NewsBlur.
 
+### Fonts and images
+
+**Aa** lists available faces, preferring Bookerly, Amazon Ember and Caecilia. Each platform uses its own installed fonts. The Kindle reads KOReader’s font list and stages selected font files in its local RSS cache for MuPDF. Device fonts are excluded from the package and repository.
+
+Opening a NewsBlur article starts background image downloads in Feed and Full text. The Kindle contacts the image hosts directly. Successful images are shared between views while the article is open, then removed on close. Tap **Images** to hide or show them. Missing images get a second attempt, using an alternate URL if available. Tap **Retry** to try the remaining images again. An offline reader can continue with the text. A publisher can block an image or serve a format the renderer cannot display.
+
 ## Kindle package
 
 The current setup uses KOReader, RSS Reader with a signed-in NewsBlur account, and the Instapaper plugin. To export just the installed parts of a committed revision, use

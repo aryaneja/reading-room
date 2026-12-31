@@ -7,7 +7,12 @@ const shadow=page.attachShadow({mode:'open'})
 const images=new Map()
 let dispatch, angle=false, start, hide, column
 const gray = c => 'rgb('+c+','+c+','+c+')'
+const localFonts=new Set()
 function font(name,size){
+  if(localFonts.has(name)){
+    ctx.font=size+'px "'+name+'"'
+    return
+  }
   if(name.includes('Mono')){
     ctx.font=size+'px monospace'
     return
@@ -27,6 +32,17 @@ function fitText(text,max){
 }
 const preferences=new Map()
 const host={
+  hasFont(name){
+    // Browser font APIs can report success even for a fallback family.
+    // Check that this specific face wins over two different fallbacks.
+    const measure=face=>{
+      ctx.font='48px '+face
+      return ctx.measureText('A Tale of Two Cities • 0123456789 MWil').width
+    }
+    const available=measure('"'+name+'",monospace')===measure('"'+name+'",serif')
+    if(available)localFonts.add(name)
+    return available
+  },
   preference(key){return preferences.get(key)},
   savePreference(key,value){preferences.set(key,value)},
   notice(text){

@@ -1,5 +1,5 @@
 return {
     fullname = "Reading Room",
     description = "Home screen and Kindle Library shortcuts for NewsBlur and Instapaper.",
-    version = "1.3.0",
+    version = "1.4.0",
 }

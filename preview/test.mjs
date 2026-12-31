@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import fengari from 'fengari-web'
-import {source} from './source.mjs'
+import {source, modules} from './source.mjs'
 
 const boot = fengari.load(source(), 'reading-room')
 for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
@@ -58,7 +58,9 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   tap(col-113,112)
   publisher(2)
   assert.equal(tap(w-90,200),'article')
-  assert(!hasPicture && !content.includes('Breakfast at the border'))
+  assert(hasPicture && !content.includes('Breakfast at the border'))
+  tap(w-300,45)
+  assert(!hasPicture)
   tap(w-300,45)
   assert(hasPicture)
   tap(w*.4+70,45)
@@ -122,3 +124,74 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   assert(content.includes('very slow walk'))
   console.log('Passed',width,height)
 }
+
+// Detect the fonts exposed by the host without requiring them in CI.
+let style,header,buttons=[]
+const choices=boot({
+  hasFont:name=>['Bookerly','Amazon Ember','Caecilia','Palatino','Futura'].includes(name),
+  measure:()=>30,text:t=>buttons.push(t),rect(){},icon(){},page(){},
+  notice:assert.fail,layout(html,css){header=html;style=css;return 1}
+},1264,1680)
+choices('paint')
+choices('full')
+assert(header.includes('src="rail.svg"') && style.includes('font-family:"Bookerly"'))
+choices('tap',1150,52)
+assert(['Bookerly','Caecilia','Amazon Ember','Palatino'].every(name=>buttons.includes(name)))
+choices('tap',425,273)
+assert(style.includes('font-family:"Palatino"'))
+choices('back')
+choices('tap',1180,1630)
+assert(style.includes('font-family:"Palatino"'))
+
+// Run the shared Lua media logic with simulated downloads and no network.
+fengari.load(modules()+String.raw`
+local m=package.loaded
+m.fontlist={getFontList=function()return {
+    'Bookerly-Regular.ttf','Bookerly-Bold.ttf','Bookerly-BoldItalic.ttf',
+    'Amazon-Ember-Regular.ttf','Caecilia_LT_65_Medium.ttf',
+    'Helvetica_LT_65_Medium.ttf','Futura-Medium.ttf','Amazon-Ember-Heavy.ttf'
+}end}
+local families=require("readingroom_fonts").list()
+assert(families[1].name=="Bookerly" and families[1].variants[3]=="Bookerly-BoldItalic.ttf")
+assert(families[2].name=="Amazon Ember" and families[3].name=="Caecilia")
+assert(families[4].name=="Helvetica" and families[5].name=="Futura")
+local calls=0
+local good="https://news.invalid/good"
+local bad="https://news.invalid/bad"
+m.rssreader_html_resources={downloadAndRewrite=function(html)
+    calls=calls+1
+    if calls==1 then
+        assert(html:find(good,1,true) and html:find(bad,1,true))
+        return html,{downloads={{url=good,relative_src="local.png"}}}
+    end
+    assert(not html:find(good,1,true))
+    return html,{downloads={}}
+end}
+m['socket.url']={absolute=function(_,src)return 'https://news.invalid'..src end}
+m.util={htmlEntitiesToUtf8=function(s)return s end}
+m.rssreader_html_sanitizer={sanitize=function(s)return s end}
+local images=require("readingroom_images")
+local part=images.prepare([[
+    <img width="1" height="1" src="/tracking">
+    <img src="file:///foo"><img src="http://127.0.0.1/a"><img src="data:image/jpeg;base64,abc">
+    <img srcset="/small 320w, /good 1200w" src="/fallback">
+    <img DATA-SRC="//news.invalid/bad">
+]],"https://news.invalid/post")
+assert(part.count==2)
+local ok,files=images.download(part,{},{{},{}},nil)
+assert(ok and calls==2)
+local html=images.render(part,files,true)
+assert(html:find("local.png",1,true) and not html:find("https:") and part.loaded==1)
+local client={}
+function client:authorizedRequest()
+    return true,{stories={{story_hash="one",image_urls={good}}}}
+end
+function client:fetchStories()
+    self:authorizedRequest()
+    return true,{stories={{story_hash="one"}}}
+end
+local _,result=images.fetchStories(client,"1",{})
+local fromMetadata=images.prepare("<p>Text</p>",nil,result.stories[1]._roomImages)
+assert(images.render(fromMetadata,files,true):find("local.png",1,true))
+`, 'media-tests')()
+console.log('Passed font detection, automatic images, partial retry and metadata fallback')
