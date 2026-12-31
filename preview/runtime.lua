@@ -1,0 +1,128 @@
+-- Minimal KOReader surface for the desktop preview. The real plugin owns
+-- layout, hit targets, menus, list state, article formatting and navigation.
+local _,host,width,height=...
+local mod=package.loaded
+local client=require("fixtures")
+local function noop() end
+local function immediate(_,fn) fn() end
+local function onlyKindle() host:notice("This action uses a Kindle plugin outside the preview.") end
+local Widget={}
+function Widget:extend(t)
+    self.__index=self
+    return setmetatable(t,self)
+end
+function Widget:new(t)
+    local obj=self:extend(t)
+    if obj.init then obj:init() end
+    return obj
+end
+mod["ui/widget/container/widgetcontainer"]=Widget
+mod["ui/widget/container/inputcontainer"]=Widget
+mod["ui/geometry"]=Widget
+mod["ffi/blitbuffer"]={COLOR_BLACK=0,COLOR_WHITE=255,COLOR_GRAY_4=68,COLOR_GRAY_E=238,COLOR_GRAY_B=187}
+local screen={getSize=function()return {w=width,h=height}end,scaleBySize=function(_,n)return n*2 end}
+mod.device={screen=screen,getPowerDevice=function()return {getCapacity=function()return 86 end}end}
+mod["ui/font"]={getFace=function(_,name,size)return {name=name,size=size*2}end}
+local Text=Widget:extend{free=noop}
+function Text:getSize()
+    return {w=host:measure(self.text,self.face.name,self.face.size,self.max_width),h=self.face.size}
+end
+function Text:paintTo(_,x,y)
+    host:text(self.text,self.face.name,self.face.size,self.max_width,x,y,self.fgcolor)
+end
+mod["ui/widget/textwidget"]=Text
+local Icon=Widget:extend{free=noop}
+function Icon:paintTo(_,x,y)
+    host:icon(self.file or self.icon,x,y,self.width,self.height,self.dim)
+end
+mod["ui/widget/imagewidget"]=Icon
+mod["ui/widget/iconwidget"]=Icon
+local Html=Widget:extend{free=noop,freeBb=noop,_render=noop,page_number=1}
+function Html:setContent(body,css,font)
+    self.page_count=math.floor(host:layout(body,css,font,self.dimen.w,self.dimen.h))
+end
+function Html:setPageNumber(n) self.page_number=n end
+function Html:paintTo(_,x,y) host:page(x,y,self.page_number) end
+mod["ui/widget/htmlboxwidget"]=Html
+local bb={}
+function bb:paintRect(...) host:rect(...) end
+function bb:paintBorder(...) host:border(...) end
+
+local stack={}
+local UI={setDirty=noop,forceRePaint=noop,nextTick=immediate}
+function UI:isWidgetShown(obj)
+    for _,w in ipairs(stack) do if w==obj then return true end end
+    return false
+end
+function UI:getTopmostVisibleWidget() return stack[#stack] end
+function UI:show(w)
+    if w.text then host:notice(w.text) else table.insert(stack,w) end
+end
+function UI:close(w)
+    if #stack<=2 then return onlyKindle() end
+    assert(table.remove(stack)==w)
+    if w.onCloseWidget then w:onCloseWidget() end
+end
+mod["ui/uimanager"]=UI
+mod["ui/widget/infomessage"]=Widget
+mod.logger={warn=function(msg,err) error(msg.." "..tostring(err)) end}
+mod["ui/network/manager"]={runWhenConnected=immediate}
+mod["socket.url"]={escape=function(s)return s end}
+mod.util={fixUtf8=function(s)return s end,htmlEntitiesToUtf8=function(s)return s end,
+    htmlEscape=function(s)return (s:gsub("&","&amp;"):gsub("<","&lt;")) end}
+mod.rssreader_menu=Widget:extend{createStoryLongPressMenu=onlyKindle}
+mod.rssreader_menu_utils={
+    isUnread=function(s)return not s.read end,
+    setStoryReadState=function(s,v)s.read=v end,
+    storyUniqueKey=function(s)return s.story_hash end,
+    appendUniqueStory=function(list,seen,s)
+        if seen[s.story_hash] then return false end
+        seen[s.story_hash]=true
+        table.insert(list,s)
+        return true
+    end,
+    normalizeStoryLink=noop,
+    storySnippet=function(s)return (s.story_content:gsub("<[^>]+>"," "):sub(1,160):gsub("[\194-\244][\128-\191]?$","")) end,
+    replaceRightSingleQuoteEntities=function(s)return s end,
+}
+mod.rssreader_offline_sync={shouldSyncBeforeOpen=noop}
+mod.readingroom_job=function(work,finish)finish(work())end
+mod.rssreader_html_sanitizer={sanitize=function(s)return s end}
+mod.rssreader_html_resources={
+    ensureBaseDirectory=function()return "." end,
+    prepareAssetPaths=function()return {assets_root="."} end,
+    downloadAndRewrite=function(html)
+        return html:gsub("https://example%.invalid/rail%.svg","rail.svg"),{downloads={{relative_src="rail.svg"}}}
+    end,cleanupAssets=noop,
+}
+mod["libs/libkoreader-lfs"]={attributes=function()return "file"end}
+mod["ui/widget/booklist"]={getBookInfo=function()return {percent_finished=.42}end}
+mod.readhistory={hist={{file="A Room with a View.epub"},{file="On the Art of Walking.epub"},{file="The Time Machine.epub"}}}
+mod["apps/reader/readerui"]={showReader=onlyKindle}
+G_reader_settings={readSetting=function(t,k)return t[k]end,saveSetting=function(t,k,v)t[k]=v end}
+os.getenv=noop
+local ui={history={onShowHist=onlyKindle},bookinfo={},onClose=onlyKindle,
+    instapaper={onInstapaperUnread=onlyKindle,ensureOnlineAndLoggedIn=onlyKindle},
+    rssreader={onRSSReaderOffline=onlyKindle,openAccount=onlyKindle,accounts={
+        getNewsBlurClient=function()return client end,
+        getAccounts=function()return {{type="newsblur",name="Sample"}}end,
+    }}}
+UI:show(ui)
+local room=require("main"):new{ui=ui,path="."}
+room:showHome()
+room:openSection("newsblur")
+return function(_,action,x,y,direction)
+    local w=stack[#stack]
+    if action=="article" or action=="full" then
+        w:article(1)
+        if action=="full" then stack[#stack]:fullText() end
+    elseif action=="back" and #stack>2 then UI:close(w)
+    elseif action=="tap" or action=="swipe" then
+        w:onGesture{ges=action,pos={x=x,y=y},direction=direction}
+    end
+    w=stack[#stack]
+    w:paintTo(bb)
+    if w.box then return w.mode=="full" and "full" or "article" end
+    if w.state then return "news" end
+    return "home"
+end

@@ -1,0 +1,34 @@
+# Reading Room
+
+A KOReader home screen, a two-pane NewsBlur browser and an article reader for Kindle. Two Library shortcuts open NewsBlur or Instapaper. The starting point is `v1.2.0`, the version tested on a 12th-generation Paperwhite.
+
+## Try changes on desktop
+
+Use Node.js 20 or newer. From the repository root run
+
+```sh
+npm ci --ignore-scripts
+npm run preview
+```
+
+This opens a self-contained local HTML file in your default browser. Once built, it works offline. To iterate, run `npm run watch`, edit the plugin Lua files, and refresh the browser after each rebuild. Stop the watcher with Ctrl+C.
+
+- Pick **Home**, **NewsBlur**, **Article** or **Full text** in the toolbar to restart at a particular screen. The selection becomes the starting screen on refresh. **Rotate** restarts the selected screen in the other orientation. **Reset** clears the sample state.
+- Click publishers and headlines, drag to swipe, or use the arrow keys. Escape goes back. Open the first headline to try Full text, Images and the type controls.
+- Run `npm test` for navigation checks at three resolutions. Use `npm run build` to create `dist/Reading Room.html` without opening it.
+
+### What carries over
+
+The desktop preview runs the plugin's actual Lua home, browser, article layout and touch handlers through Fengari. Edit the files under `koreader/plugins/readingroom.koplugin/` for changes that should reach the Kindle. The code in `preview/` only runs on desktop.
+
+The preview substitutes synthetic stories, local artwork, a canvas and browser HTML columns for the network, device screen and MuPDF. Font metrics and page breaks may differ. Confirm e-ink refresh, speed, sync, image downloads and real full-text retrieval on the device. Instapaper, offline mode, long-press menus and the rest of KOReader are outside the simulator. The preview has no access to account settings and makes no requests to NewsBlur.
+
+## Kindle package
+
+The current setup uses KOReader, RSS Reader with a signed-in NewsBlur account, and the Instapaper plugin. To export just the installed parts of a committed revision, use
+
+```sh
+git archive --format=zip --output=ReadingRoom.zip HEAD documents koreader/plugins/readingroom.koplugin
+```
+
+Use `v1.2.0` in place of `HEAD` to export the original baseline. Keep the folder layout when transferring. Never copy the desktop tools or dependencies to the Kindle. Keep device settings, books, credentials and caches out of this repository.

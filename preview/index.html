@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+<title>Reading Room · Paperwhite preview</title>
+<style>
+/* fonts */
+* {box-sizing:border-box}
+body {margin:0;color:var(--foreground,#20221f);font:13px rrsans,sans-serif}
+html:not(.inline) {background:#efefeb}
+header,footer,nav,button {display:flex;align-items:center}
+header,footer {justify-content:space-between;gap:10px}
+header {flex-wrap:wrap;padding:12px 0}
+body>header,body>footer {max-width:1100px;margin:auto}
+html:not(.inline) body {padding:0 22px}
+strong {font:700 18px rrserif,serif;letter-spacing:-.5px}
+nav {gap:6px;flex-wrap:wrap}
+button,select {background:var(--card,#fafaf8);color:inherit;border:1px solid var(--border,#ccccca);border-radius:7px;font:inherit;padding:0 11px;height:33px;gap:7px;cursor:pointer}
+button:hover,select:hover {background:var(--secondary,#e0e1de)}
+button:focus-visible,select:focus-visible,#screen:focus-visible {outline:2px solid #399483;outline-offset:2px}
+button svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7}
+main {display:grid;justify-items:center;min-width:max-content;padding:4px 0}
+#screen {position:relative;background:white;overflow:hidden;color:black;box-shadow:0 0 0 1px #0002,0 4px 15px #0001;cursor:pointer;touch-action:none;user-select:none}
+#device {position:absolute;transform-origin:0 0;pointer-events:none}
+#page {position:absolute;overflow:hidden}
+footer {padding:11px 0 14px;color:var(--muted-foreground,#53564f);font-size:12px;flex-wrap:wrap}
+#message {position:fixed;bottom:16px;left:50%;transform:translateX(-50%);max-width:92%;padding:12px 18px;background:#222;color:#fff;border-radius:8px}
+#message:empty {display:none}
+.inline #screen {box-shadow:0 0 0 1px #9997}
+.inline main {min-width:0}
+.inline #zoom {display:none}
+@media(max-width:540px){html:not(.inline) body{padding:0 10px}header{gap:7px}button,select{padding:0 8px}footer{gap:4px}footer span+span{display:none}}
+</style>
+</head>
+<body>
+<header>
+<strong>Reading Room</strong>
+<nav aria-label="Preview controls">
+<select id="scene" aria-label="Jump to screen">
+<option value="home">Home</option><option value="news" selected>NewsBlur</option>
+<option value="article">Article</option><option value="full">Full text</option>
+</select>
+<select id="zoom" aria-label="Screen zoom"><option value="0">Fit screen</option><option value=".5">50%</option><option value=".75">75%</option><option value="1">100%</option></select>
+<button id="rotate" title="Rotate and restart the preview"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="11" height="16" rx="2"/><path d="M12 2a10 10 0 0 1 10 10m-4-3 4 4 2-5"/></svg>Rotate</button>
+<button id="reset"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></svg>Reset</button>
+</nav>
+</header>
+<main>
+<div id="screen" role="application" tabindex="0" aria-label="Paperwhite preview. Select a publisher or headline. Use arrows to turn pages and Escape to return.">
+<div id="device"><canvas></canvas><div id="page"></div></div>
+</div>
+</main>
+<footer><span id="status">Loading sample stories…</span><span>← → &nbsp; Turn pages &nbsp; · &nbsp; Esc &nbsp; Back</span></footer>
+<div role="status" id="message"></div>
+<script>/* engine */</script>
+<script>/* client */</script>
+</body>
+</html>

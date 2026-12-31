@@ -1,0 +1,19 @@
+{
+  "name": "reading-room",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node preview/build.mjs",
+    "watch": "node preview/build.mjs --watch",
+    "preview": "node preview/build.mjs --open",
+    "test": "node preview/test.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/noto-sans": "6.0.2",
+    "@fontsource/noto-serif": "6.0.2",
+    "fengari-web": "0.1.4"
+  }
+}
