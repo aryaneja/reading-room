@@ -39,7 +39,8 @@ footer {padding:11px 0 14px;color:var(--muted-foreground,#53564f);font-size:12px
 <strong>Reading Room</strong>
 <nav aria-label="Preview controls">
 <select id="scene" aria-label="Jump to screen">
-<option value="home">Home</option><option value="news" selected>NewsBlur</option>
+<option value="home">Home</option><option value="news">NewsBlur</option>
+<option value="instapaper">Instapaper</option><option value="saved">Saved article</option>
 <option value="article">Article</option><option value="full">Full text</option>
 </select>
 <select id="zoom" aria-label="Screen zoom"><option value="0">Fit screen</option><option value=".5">50%</option><option value=".75">75%</option><option value="1">100%</option></select>
@@ -48,7 +49,7 @@ footer {padding:11px 0 14px;color:var(--muted-foreground,#53564f);font-size:12px
 </nav>
 </header>
 <main>
-<div id="screen" role="application" tabindex="0" aria-label="Paperwhite preview. Select a publisher or headline. Use arrows to turn pages and Escape to return.">
+<div id="screen" role="application" tabindex="0" aria-label="Paperwhite preview. Select a service, publisher, collection or headline. Use arrows to turn pages and Escape to return.">
 <div id="device"><canvas></canvas><div id="page"></div></div>
 </div>
 </main>

@@ -1,4 +1,4 @@
--- Reading Room's paginated NewsBlur article view.
+-- Shared paginated reader for NewsBlur and Instapaper.
 local Input = require("ui/widget/container/inputcontainer")
 local Html = require("ui/widget/htmlboxwidget")
 local Geom = require("ui/geometry")
@@ -76,7 +76,7 @@ function Reader:init()
     if t then byline=byline..(byline~="" and " &nbsp;·&nbsp; " or "")..os.date("%d %B %Y",t) end
     self.header='<div class="source">'..escape(self.publisher)..'</div><h1>'..
         escape(self.story.story_title or self.story.title or "Untitled")..'</h1><div class="byline">'..
-        (byline~="" and byline or "NewsBlur")..'</div>'
+        (byline~="" and byline or (self.browser.section=="instapaper" and "Instapaper" or "NewsBlur"))..'</div>'
 end
 
 function Reader:layout(mode,pictures,font)
@@ -91,7 +91,8 @@ function Reader:layout(mode,pictures,font)
     local body=Images.render(part,self.files,pictures)
     pictures=pictures and part.loaded>0
     if not body:gsub("<[^>]*>",""):find("%S") and not pictures then
-        body=part.count>0 and "<p>This story contains images only.</p>" or "<p>No article text here. Try Full text.</p>"
+        body=part.count>0 and "<p>This story contains images only.</p>" or
+            self.browser.section=="instapaper" and "<p>Instapaper returned no readable text.</p>" or "<p>No article text here. Try Full text.</p>"
     end
     local top=round((114+(self.options and panelHeight or 0))*self.scale)
     local box=Html:new{dialog=self,dimen=Geom:new{x=0,y=0,w=self.dimen.w-2*self.margin,
@@ -114,6 +115,9 @@ function Reader:layout(mode,pictures,font)
         if old and self.mode==mode then
             local position=self.anchor or (old.page_number-1)/old.page_count
             local page=1+math.floor(position*box.page_count+.5)
+            box:setPageNumber(math.min(page,box.page_count))
+        elseif not old and story._roomPosition then
+            local page=1+math.floor(math.max(0,story._roomPosition)*box.page_count+.001)
             box:setPageNumber(math.min(page,box.page_count))
         end
         box:_render()
@@ -246,6 +250,8 @@ function Reader:turn(step)
     if page<1 or page>box.page_count then return end
     box:freeBb()
     box:setPageNumber(page)
+    self.story._roomPosition=(page-1)/box.page_count
+    self.moved=true
     UI:setDirty(self,"partial")
 end
 
@@ -254,6 +260,9 @@ function Reader:close()
 end
 function Reader:onCloseWidget()
     self.closed=true
+    if self.moved and self.browser.saveProgress then
+        self.browser.owner:attempt(function() self.browser:saveProgress(self.story) end)
+    end
     if self.box then self.box:free(); self.box=nil end
     for _,root in ipairs(self.roots) do cleanup(root) end
 end
@@ -348,6 +357,9 @@ function Reader:onGesture(g)
             if self.busy then return end
             if x>=self.w-195 then self:toggleOptions()
             elseif x>=self.w-422 then self:images()
+            elseif self.browser.section=="instapaper" then
+                if x>=self.w*.4-19 then self.browser:actions(self.story,self)
+                else self.browser:star(self) end
             elseif x>=self.w*.4-19 then self:fullText()
             elseif self.mode~="feed" then self:showMode("feed") end
         end
@@ -367,8 +379,14 @@ function Reader:draw(bb)
         text(label,active and "tfont" or "cfont",25,x,45,width,"center",active and black or gray)
         if active then rect(x-width/2,84,width,6,black) end
     end
-    tab("feed","Feed",w*.4-94,112)
-    tab("full","Full text",w*.4+70,152)
+    if self.browser.section=="instapaper" then
+        local starred=tonumber(self.story.bookmark.starred)==1
+        text(starred and "Starred" or "Star","tfont",25,w*.4-94,45,145,"center",starred and gray or black)
+        text("More","tfont",25,w*.4+70,45,152,"center")
+    else
+        tab("feed","Feed",w*.4-94,112)
+        tab("full","Full text",w*.4+70,152)
+    end
     local part=self.parts[self.mode]
     local n=part.count
     local label=n==0 and "Images" or part.loaded==n and "Images "..n

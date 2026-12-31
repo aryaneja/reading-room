@@ -129,22 +129,25 @@ function run(action,...args){
     console.error(error)
   }
 }
-function reset(view='news'){
+let bootRoom
+function reset(view='home'){
   message.textContent=''
   canvas.width=angle?1680:1264
   canvas.height=angle?1264:1680
-  dispatch=fengari.load(bundle.source,'Reading Room')(host,canvas.width,canvas.height)
-  run('paint')
-  if(view==='home')run('back')
-  if(view==='article'||view==='full')run(view)
+  bootRoom ??= fengari.load(bundle.source,'Reading Room')
+  dispatch=bootRoom(host,canvas.width,canvas.height,view)
+  run(['article','full'].includes(view)?view:'paint')
   resize()
 }
 function point(e){
   const b=paper.getBoundingClientRect()
   return [(e.clientX-b.left)*canvas.width/b.width,(e.clientY-b.top)*canvas.height/b.height]
 }
+let pressedAt
+paper.oncontextmenu=e=>e.preventDefault()
 paper.onpointerdown=e=>{
   if(e.button!==0)return
+  pressedAt=e.timeStamp
   start=point(e)
   paper.setPointerCapture(e.pointerId)
 }
@@ -154,6 +157,7 @@ paper.onpointerup=e=>{
   const [x,y]=point(e),dx=x-start[0],dy=y-start[1]
   const direction=Math.abs(dx)>Math.abs(dy)?(dx>0?'east':'west'):(dy>0?'south':'north')
   if(Math.hypot(dx,dy)>55)run('swipe',...start,direction)
+  else if(e.timeStamp-pressedAt>=550 && ['news','instapaper'].includes(paper.dataset.view))run('hold',...start)
   else run('tap',x,y)
   start=null
 }
@@ -163,7 +167,7 @@ document.addEventListener('keydown',e=>{
   if(['ArrowLeft','ArrowRight'].includes(e.key)){
     e.preventDefault()
     const next=e.key==='ArrowRight'
-    if(e.shiftKey && ['article','full'].includes(paper.dataset.view)){
+    if(e.shiftKey && ['article','full','saved'].includes(paper.dataset.view)){
       run('tap',canvas.width*(next ? .91 : .09),canvas.height*.975)
     }else run('swipe',canvas.width*.8,canvas.height*.5,next?'west':'east')
   }
@@ -178,7 +182,7 @@ async function boot(){
     }),
     ...['400','700'].flatMap(weight=>['rrsans','rrserif'].map(face=>document.fonts.load(weight+' 24px '+face)))
   ])
-  reset(location.hash.slice(1))
+  reset(location.hash.slice(1)||'home')
   scene.onchange=()=>{
     const view=scene.value
     if(!inline) location.hash=view
@@ -187,7 +191,7 @@ async function boot(){
   }
   find('#reset').onclick=()=>{
     preferences.clear()
-    if(!inline) location.hash='news'
+    if(!inline) location.hash='home'
     reset()
   }
   find('#rotate').onclick=()=>{angle=!angle;reset(scene.value)}

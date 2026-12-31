@@ -108,8 +108,36 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   assert(labels.includes('Page '+Math.ceil(14/Math.floor(body/122))))
   assert.equal(tap(45,45),'home')
   assert(labels.includes('Reading Room'))
-  const homeScale=Math.min(width/1000,height/(height<width*1.15?1080:1220))
-  assert.equal(tap((width/2-220*homeScale)/scale,455*homeScale/scale),'news')
+  assert(labels.includes('Continue reading'))
+  assert.equal(tap(w*.34,40),'news')
+  assert.equal(tap(w*.62,40),'instapaper')
+  assert(labels.includes('Unread') && labels.includes('Archive') && labels.includes('Long reads'))
+  publisher(2)
+  assert(labels.includes('Why the oldest bridge still moves'))
+  publisher(5)
+  assert(labels.includes('In praise of a very slow walk'))
+  publisher(0)
+  assert.equal(tap(w-90,200),'saved')
+  assert(hasPicture && content.includes('Breakfast at the border') && !content.includes('<title>'))
+  assert(labels.includes('Star') && labels.includes('More') && !labels.includes('Feed'))
+  tap(w*.4-94,45)
+  assert(labels.includes('Starred'))
+  tap(w*.6,h/2)
+  assert.equal(page,2)
+  storyStep(1)
+  assert(content.includes('library feel') && page===2)
+  storyStep(-1)
+  assert(content.includes('night train') && page===2)
+  assert.equal(tap(45,45),'instapaper')
+  assert.equal(tap(45,45),'home')
+  assert(labels.includes('The return of the night train'))
+  assert.equal(tap(w/2,h<1100?500:600),'saved')
+  assert.equal(page,2)
+  send('back')
+  send('back')
+  assert.equal(tap(w*.7,h<1100?280:370),'instapaper')
+  assert(labels.includes('The return of the night train'))
+  assert.equal(tap(w*.34,40),'news')
   // Jump straight into the last item of a batch. Reading it shifts
   // the start of the next batch in NewsBlur's unread-only results.
   const fresh=boot(host,width,height)
@@ -195,3 +223,72 @@ local fromMetadata=images.prepare("<p>Text</p>",nil,result.stories[1]._roomImage
 assert(images.render(fromMetadata,files,true):find("local.png",1,true))
 `, 'media-tests')()
 console.log('Passed font detection, automatic images, partial retry and metadata fallback')
+
+// Control completion order to exercise real navigation with delayed responses.
+// The fixture deliberately limits API pages to two articles.
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"home")
+local m=package.loaded
+local plugin=require("fixtures").instapaper
+local ui=m["ui/uimanager"]
+local list,body=plugin.apiListBookmarks,plugin.apiGetArticleHtml
+local lists,opens,queue=0,0,{}
+function plugin:apiListBookmarks(folder,limit,offset)
+    lists=lists+1
+    return list(self,folder,2,offset)
+end
+function plugin:apiGetArticleHtml(b)
+    opens=opens+1
+    return body(self,b)
+end
+m.readingroom_job=function(work,finish)
+    table.insert(queue,function() finish(work()) end)
+end
+local function nextJob(index) table.remove(queue,index or 1)() end
+local function tap(x,y) return dispatch(nil,"tap",x,y) end
+local function top() return ui:getTopmostVisibleWidget() end
+assert(dispatch(nil,"paint")=="home")
+assert(tap(610,40)=="instapaper")
+local view=top()
+view:select("archive")
+nextJob(2)
+nextJob()
+nextJob()
+assert(view.state.id=="archive" and #view.state.stories==2 and #queue==0)
+view:select("unread")
+nextJob()
+view:select("archive")
+view:select("unread")
+assert(lists==3 and #queue==0)
+view:article(2)
+view:article(2)
+assert(#queue==1)
+nextJob()
+assert(top().index==2)
+tap(900,1290)
+nextJob()
+nextJob()
+assert(top().index==3 and lists==4 and opens==2)
+tap(50,1290)
+assert(top().index==2 and opens==2 and #queue==0)
+tap(50,40)
+tap(50,40)
+tap(610,40)
+top():article(2)
+assert(top().index==2 and opens==2 and lists==4)
+tap(50,40)
+view=top()
+view:refresh()
+nextJob()
+nextJob()
+view:article(2)
+tap(50,40)
+nextJob()
+assert(top().section=="home" and #queue==0)
+plugin.oauth_token="different-sample"
+dispatch(nil,"paint")
+tap(610,40)
+assert(top().cache~=view.cache and #top().state.stories==0)
+`, 'instapaper-cache')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>3})
+console.log('Passed delayed folder responses, pagination, cache reuse, close and account change')

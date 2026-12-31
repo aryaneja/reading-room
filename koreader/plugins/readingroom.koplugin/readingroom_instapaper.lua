@@ -1,0 +1,331 @@
+-- The installed Instapaper plugin owns the account, requests and sync queue.
+local View=require("readingroom_ui")
+local job=require("readingroom_job")
+local Network=require("ui/network/manager")
+local UI=require("ui/uimanager")
+local Info=require("ui/widget/infomessage")
+local BB=require("ffi/blitbuffer")
+local Browser=View:extend{section="instapaper",leftPage=1}
+local Saved={}
+local black,white,gray,light=BB.COLOR_BLACK,BB.COLOR_WHITE,BB.COLOR_GRAY_4,BB.COLOR_GRAY_B
+local builtins={{text="Unread",value="unread"},{text="Starred",value="starred"},{text="Archive",value="archive"}}
+local function notice(text) UI:show(Info:new{text=text,timeout=3}) end
+local function current(plugin,cache)
+    return plugin and plugin:isLoggedIn() and plugin._readingRoom==cache and cache.token==plugin.oauth_token
+end
+function Saved.available(plugin,cache,state)
+    return current(plugin,cache) and cache.lists[state.id]==state and os.time()-state.updated<600
+end
+
+-- An in-memory, account-scoped cache. Do not retain every article a user opens.
+local function put(bucket,key,value,max,bytes)
+    if bytes and #value.html>bytes then bucket[key]=nil; return end
+    bucket[key]=value
+    -- At most six entries, so even a large article takes a bounded scan.
+    while true do
+        local count,size,oldest=0,0,nil
+        for k,v in pairs(bucket) do
+            count=count+1
+            size=size+(v.html and #v.html or 0)
+            if k~=key and (not oldest or v.used<bucket[oldest].used) then oldest=k end
+        end
+        if count<=max and (not bytes or size<=bytes) then break end
+        bucket[oldest]=nil
+    end
+end
+
+-- Mirror Instapaper's detached requests. Only the parent saves API negotiation.
+function Browser:request(work,done)
+    local plugin,cache=self.plugin,self.cache
+    local function active() return UI:isWidgetShown(self) and current(plugin,cache) end
+    if not active() then return end
+    job(function()
+        local api=setmetatable({settings={saveSetting=function()end,flush=function()end}},{__index=plugin})
+        local value=work(api)
+        return true,{value=value,api_version=api.api_version,v2_confirmed=api.v2_confirmed}
+    end,function(ok,result)
+        if not active() then return end
+        self.owner:attempt(function()
+            if ok then plugin:adoptApiState(result) end
+            done(ok and result.value or nil)
+        end)
+    end)
+end
+
+-- Discard stale results when a collection changes or a reader closes.
+function Browser:load(label,reader,work,done)
+    local state=self.state
+    Network:runWhenConnected(function()
+        if self.state~=state or self.loading or (reader and reader.closed)
+            or not UI:isWidgetShown(self) or not current(self.plugin,self.cache) then return end
+        local ticket={reader=reader}
+        self.loading=ticket
+        self.status=label
+        if reader then reader.busy=label; UI:setDirty(reader,"ui") else self:invalidate() end
+        self:request(work,function(result)
+            if self.loading~=ticket then return end
+            self.loading,self.status=nil,nil
+            self:invalidate()
+            if reader then
+                if reader.closed then return end
+                reader.busy=nil
+                UI:setDirty(reader,"ui")
+            end
+            if result then done(result)
+            else notice("Instapaper couldn’t load this. Check Wi-Fi and try again.") end
+        end)
+    end)
+end
+
+function Browser:folders()
+    local cache=self.cache
+    if self.gettingFolders then return end
+    self.gettingFolders=true
+    self:request(function(api) return api:apiListFolders() end,function(folders)
+        self.gettingFolders=nil
+        cache.folders=folders or cache.folders
+        cache.folderTime=folders and os.time()
+        self:invalidate()
+    end)
+end
+
+local function storyFor(b)
+    local domain=(b.url or ""):match("^https?://([^/]+)")
+    local story={bookmark=b,story_title=b.title~="" and b.title or b.url,story_permalink=b.url,
+        author=b.author,timestamp=tonumber(b.pubtime) or b.time,_roomPosition=tonumber(b.progress),
+        source=domain and domain:gsub("^www%.","") or "Instapaper"}
+    if type(b.image)=="string" and b.image~="" then story._roomImages={original={b.image}} end
+    return story
+end
+
+function Browser:fetch(append,reader)
+    local state=self.state
+    local offset=append and state.offset or 0
+    self:load(append and "Loading more…" or "Updating…",reader,function(api)
+        local limit=api:usesV2() and 50 or api.article_limit or 50
+        local ok,items,count,total=api:apiListBookmarks(state.id,limit,offset)
+        if not ok then return end
+        count=count or #items
+        return {items=items,offset=offset+count,total=total,more=api:usesV2() and count>0
+            and ((total and offset+count<total) or (not total and count>=limit))}
+    end,function(batch)
+        if not append then
+            state.stories,state.seen,state.rightPage={},{},1
+            self.wraps={}
+        end
+        local pending=self.plugin.getPendingProgress and self.plugin:getPendingProgress() or {}
+        local n=#state.stories
+        for _,b in ipairs(batch.items) do
+            local key=tostring(b.bookmark_id)
+            if b.bookmark_id and not state.seen[key] then
+                state.seen[key]=true
+                local queued=pending[key]
+                if queued and (tonumber(queued.progress_timestamp) or 0)>=(tonumber(b.progress_timestamp) or 0) then
+                    b.progress=queued.progress
+                end
+                table.insert(state.stories,storyFor(b))
+            end
+        end
+        state.offset,state.total,state.more=batch.offset,batch.total,batch.more and #state.stories>n
+        state.updated,state.used=os.time(),os.time()
+        put(self.cache.lists,state.id,state,6)
+        if append then
+            if reader then self:article(reader.index+1,false,reader)
+            else self:page(false,1) end
+        elseif not self.cache.folderTime or os.time()-self.cache.folderTime>=600 then self:folders() end
+    end)
+end
+
+function Browser:select(id)
+    if self.state and self.state.id==id and (self.loading or self.state.updated) then return end
+    self.loading,self.status=nil,nil
+    self.wraps={}
+    local state=self.cache.lists[id] or {id=id,stories={},rightPage=1}
+    self.state=state
+    state.used=os.time()
+    state.rightPage=math.min(state.rightPage,math.max(1,math.ceil(#state.stories/self.pageSize)))
+    self:invalidate()
+    if not state.updated or state.used-state.updated>=600 then self:fetch(false) end
+end
+
+function Browser:refresh()
+    if self.loading then return end
+    self.cache.folderTime=nil
+    self.cache.bodies={}
+    self:fetch(false)
+end
+
+function Browser:page(left,step)
+    local s=self.state
+    if left then
+        self.leftPage=math.max(1,math.min(self.pages,self.leftPage+step))
+    else
+        local page=s.rightPage+step
+        if page>0 and (page-1)*self.pageSize<#s.stories then s.rightPage=page
+        elseif page>s.rightPage and s.more and not self.loading then return self:fetch(true) end
+    end
+    self:invalidate()
+end
+
+function Browser:actions(story,reader)
+    if not current(self.plugin,self.cache) then return end
+    local function dismiss()
+        if reader then reader:close() end
+    end
+    self.plugin:showArticleActions(story.bookmark,{
+        close_callback=function() dismiss(); self:close() end,
+        refreshList=function()
+            dismiss()
+            self.cache.lists={}
+            self:refresh()
+        end,
+    },self.state.id)
+end
+
+function Browser:star(reader)
+    local bookmark=reader.story.bookmark
+    if tonumber(bookmark.starred)==1 then return end
+    self:load("Starring…",reader,function(api)
+        return api:apiBookmarkAction("star",bookmark.bookmark_id)
+    end,function()
+        bookmark.starred="1"
+        self.cache.lists.starred=nil
+    end)
+end
+
+function Browser:saveProgress(story)
+    if not current(self.plugin,self.cache) then return end
+    local id=story.bookmark.bookmark_id
+    for _,s in pairs(self.cache.lists) do
+        for _,other in ipairs(s.stories) do
+            if other.bookmark.bookmark_id==id then other._roomPosition=story._roomPosition end
+        end
+    end
+    self.plugin:queueReadingProgress(id,story._roomPosition,os.time())
+    self.plugin:backgroundSync({silent=true})
+end
+
+function Browser:adjacent(reader,step)
+    if reader.busy or reader.closed then return end
+    local i=reader.index+step
+    if i>#self.state.stories and self.state.more then return self:fetch(true,reader) end
+    self:article(i,false,reader)
+end
+
+function Browser:article(i,held,previous)
+    local story=self.state.stories[i]
+    if self.loading and self.loading.reader and self.loading.reader.closed then
+        self.loading,self.status=nil,nil
+    end
+    if not story or self.loading or not current(self.plugin,self.cache) then return end
+    if held then return self:actions(story) end
+    local id=tostring(story.bookmark.bookmark_id)
+    local function open(body)
+        body.used=os.time()
+        story.author=body.author or story.author
+        story.story_content=body.html
+        local ok,opened=pcall(function()
+            return require("readingroom_article").open(self,story,story.source,View.painter,i,previous)
+        end)
+        story.story_content=nil
+        if not ok or not opened then return notice("Couldn’t open this article. Hold its title for download options.") end
+        self.state.rightPage=math.ceil(i/self.pageSize)
+        self.owner:remember(self,story,i)
+    end
+    local cached=self.cache.bodies[id]
+    if cached and os.time()-cached.created<600 then return open(cached) end
+    self:load("Opening…",previous,function(api)
+        local b=story.bookmark
+        local html=api:apiGetArticleHtml(b)
+        if not html or html=="" then return end
+        html=html:match("<[Bb][Oo][Dd][Yy][^>]*>(.-)</[Bb][Oo][Dd][Yy]%s*>") or html
+        return {html=html,author=b.author,created=os.time(),used=os.time()}
+    end,function(body)
+        put(self.cache.bodies,id,body,6,5*1024*1024)
+        open(body)
+    end)
+end
+
+function Browser:draw(bb)
+    local text,rect,icon=self:header(bb)
+    local w,col,s=self.w,self.split,self.state
+    local rows={builtins[1],builtins[2],builtins[3]}
+    rows[4]={text="Folders"}
+    for _,f in ipairs(self.cache.folders or {}) do table.insert(rows,f) end
+    if #rows==4 then
+        rows[5]={text=self.gettingFolders and "Loading…" or self.cache.folders and "No folders" or "Load folders"}
+    end
+    self.pages=math.ceil(#rows/self.sourceSize)
+    self.leftPage=math.min(self.pages,self.leftPage)
+    rect(col,80,2,self.h-80,black)
+    rect(0,146,w,2,black)
+    text("Collections","NotoSerif-Bold.ttf",23,18,112,col-32)
+    local name="Saved articles"
+    local rowH=self.body/self.sourceSize
+    for i,node in ipairs(rows) do
+        local active=node.value==s.id
+        if active then name=node.text end
+        local row=i-1-(self.leftPage-1)*self.sourceSize
+        if row>=0 and row<self.sourceSize then
+            local y=148+row*rowH
+            if active then rect(0,y,col,rowH,black) end
+            if i==4 then
+                text(node.text,"NotoSerif-Bold.ttf",23,18,y+rowH/2,col-32)
+                rect(0,y+rowH-2,col,2,black)
+            else
+                text(node.text,active and "tfont" or "cfont",23,20,y+rowH/2,col-40,nil,
+                    active and white or node.value and black or gray)
+                if not active then rect(0,y+rowH-1,col,1,light) end
+                self:hit(0,y,col,rowH,function()
+                    if node.value then self:select(node.value)
+                    elseif not self.cache.folders then Network:runWhenConnected(function() self:folders() end) end
+                end)
+            end
+        end
+    end
+    local x,area=col+22,w-col-46
+    text(name,"NotoSerif-Bold.ttf",24,x,112,area-165)
+    text(self.status or tostring(s.total or #s.stories),"cfont",21,w-24,112,160,"right",gray)
+    if #s.stories==0 then
+        text(self.status or (s.updated and "No articles here" or "Tap Refresh to try again"),
+            "NotoSerif-Regular.ttf",30,x+area/2,self.h/2,area,"center",gray)
+    end
+    for row=1,self.pageSize do
+        local idx=(s.rightPage-1)*self.pageSize+row
+        local story=s.stories[idx]
+        if not story then break end
+        local progress=story._roomPosition or 0
+        local source=story.source
+        if tonumber(story.bookmark.starred)==1 then source="★  "..source end
+        local age=View.age(story.timestamp)
+        if progress>0 then age=math.floor(progress*100+.5).."%  ·  "..age end
+        self:headline(text,rect,row,idx,source,age,story.story_title,story.bookmark.description)
+    end
+    self:footer(text,rect,icon,self.leftPage,self.pages,s.rightPage,s.more or s.rightPage*self.pageSize<#s.stories)
+end
+
+function Browser:paintTo(bb)
+    local ok,err=pcall(self.draw,self,bb)
+    if not ok then
+        require("logger").warn("Reading Room: Instapaper layout failed",err)
+        UI:nextTick(function() self:close(); notice("Instapaper view unavailable. Open Instapaper under Files.") end)
+    end
+end
+
+function Saved.show(owner,plugin,folder)
+    if not plugin.isLoggedIn or not plugin:isLoggedIn() or not plugin.apiGetArticleHtml then
+        plugin._readingRoom=nil
+        return plugin:onInstapaperUnread()
+    end
+    if not plugin._readingRoom or not current(plugin,plugin._readingRoom) then
+        plugin._readingRoom={token=plugin.oauth_token,lists={},bodies={}}
+    end
+    local browser=Browser:new{owner=owner,plugin=plugin,cache=plugin._readingRoom}
+    for i,node in ipairs(browser.cache.folders or {}) do
+        if node.value==folder then browser.leftPage=math.ceil((i+4)/browser.sourceSize) end
+    end
+    UI:show(browser,"ui")
+    browser:select(folder or "unread")
+    return browser
+end
+return Saved

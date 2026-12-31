@@ -7,7 +7,7 @@ const uri = (file,type) => 'data:'+type+';base64,'+readFileSync(file).toString('
 const output=resolve('dist/Reading Room.html')
 function build(){
   const assets={}
-  for(const name of ['book.png','arrow.png','newsblur.png','instapaper.png','reload.svg','picture.svg']){
+  for(const name of ['book.png','newsblur.png','instapaper.png','reload.svg','picture.svg']){
     assets['./'+name]=uri(plugin+'/'+name,name.endsWith('png')?'image/png':'image/svg+xml')
   }
   assets['rail.svg']=uri('preview/rail.svg','image/svg+xml')

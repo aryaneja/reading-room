@@ -1,14 +1,10 @@
 -- NewsBlur browser and per-session list cache. Accounts stay in RSS Reader.
 local runJob = require("readingroom_job")
 local Images = require("readingroom_images")
-local Icon = require("ui/widget/iconwidget")
-local UI = require("ui/uimanager")
-local Input = require("ui/widget/container/inputcontainer")
-local Text = require("ui/widget/textwidget")
-local Font = require("ui/font")
-local Info = require("ui/widget/infomessage")
-local Screen = require("device").screen
-local BB = require("ffi/blitbuffer")
+local View=require("readingroom_ui")
+local UI=require("ui/uimanager")
+local BB=require("ffi/blitbuffer")
+local Info=require("ui/widget/infomessage")
 local Network = require("ui/network/manager")
 local Builder = require("rssreader_menu")
 local utils = require("rssreader_menu_utils")
@@ -16,12 +12,11 @@ local sync = require("rssreader_offline_sync")
 local util = require("util")
 local logger = require("logger")
 
-local Browser = Input:extend{ covers_fullscreen = true }
+local Browser = View:extend{section="newsblur"}
 local News = {}
 local sourceSetting = "readingroom_unread_publishers"
 local aggregate = "__newsblur_all_unread__"
 local black, white, gray, light = BB.COLOR_BLACK, BB.COLOR_WHITE, BB.COLOR_GRAY_4, BB.COLOR_GRAY_B
-local function round(n) return math.floor(n + 0.5) end
 local function clean(s)
     return (tostring(s or ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
 end
@@ -111,16 +106,8 @@ function Browser:revealSelection()
 end
 
 function Browser:init()
-    self.dimen = Screen:getSize()
-    self.scale = math.min(self.dimen.w/1000, self.dimen.h/880)
-    self.w, self.h = self.dimen.w/self.scale, self.dimen.h/self.scale
-    self.split = math.min(425,round(self.w*0.34))
-    self.body = self.h-220
-    self.sourceSize = math.max(4,math.floor(self.body/64))
-    self.pageSize = math.max(3,math.floor(self.body/122))
+    View.init(self)
     self.unreadSources = G_reader_settings:readSetting(sourceSetting)~=false
-    self.hits = {}
-    self.wraps = {}
     self.builder = Builder:new{ accounts=self.rss.accounts, reader=self.rss }
     -- Only the builder for this screen updates our rows instead of a Menu.
     self.builder._updateStoryEntry = function(_,context,stories,i)
@@ -130,10 +117,6 @@ function Browser:init()
         self:visibleSources()
         self.state.rightPage = math.min(self.state.rightPage,math.max(1,math.ceil(#self.state.stories/self.pageSize)))
     end
-end
-
-function Browser:invalidate()
-    if UI:isWidgetShown(self) then UI:setDirty(self, "ui") end
 end
 
 function Browser:readChanged(story)
@@ -426,7 +409,7 @@ function Browser:adjacent(reader,step)
     end
 end
 
-local saved,painter
+local saved
 function Browser:article(i, hold, asDocument, previous)
     local s = self.state
     local stories = s.stories
@@ -447,11 +430,12 @@ function Browser:article(i, hold, asDocument, previous)
         local feed=s.feeds[tostring(story.story_feed_id or story.feed_id or s.id)]
         local ok,opened=pcall(function()
             return require("readingroom_article").open(self,story,
-                feed and feed.title or story.feed_title or "NewsBlur",painter,i,previous)
+                feed and feed.title or story.feed_title or "NewsBlur",View.painter,i,previous)
         end)
         if ok and opened then
             s.rightPage=math.ceil(i/self.pageSize)
             self:markRead(story)
+            self.owner:remember(self,story,i)
         elseif previous then
             notify("Couldn’t open that story.")
         else
@@ -461,121 +445,11 @@ function Browser:article(i, hold, asDocument, previous)
     end
 end
 
-function Browser:close()
-    if UI:isWidgetShown(self) then UI:close(self,"ui") end
-end
-
-function Browser:onShowingReader() self:close() end
-function Browser:onSetDimensions() self:close() end
-function Browser:onGesture(gesture)
-    if self.loading then return true end
-    local pos = gesture.pos
-    if not pos then return true end
-    local x,y = pos.x/self.scale,pos.y/self.scale
-    self.owner:attempt(function()
-        if gesture.ges=="swipe" then
-            local dir = gesture.direction
-            if dir=="west" or dir=="north" then self:page(x<self.split,1)
-            elseif dir=="east" or dir=="south" then self:page(x<self.split,-1) end
-        elseif gesture.ges=="tap" or gesture.ges=="hold" then
-            for _,hit in ipairs(self.hits) do
-                if x>=hit.x and x<hit.right and y>=hit.y and y<hit.bottom then
-                    if gesture.ges=="tap" or hit.holdable then hit.fn(gesture.ges=="hold") end
-                    break
-                end
-            end
-        end
-    end)
-    return true
-end
-
-function Browser:hit(x,y,w,h,fn,holdable)
-    table.insert(self.hits,{x=x,y=y,right=x+w,bottom=y+h,fn=fn,holdable=holdable})
-end
-
--- Use actual device font metrics and wrap at word boundaries. TextWidget
--- truncates only the final line, including titles without spaces.
-painter=function(bb,scale,wraps)
-    local function px(n) return round(n*scale) end
-    local function rect(x,y,w,h,color)
-        bb:paintRect(px(x),px(y),math.max(1,px(x+w)-px(x)),math.max(1,px(y+h)-px(y)),color)
-    end
-    local dpi = Screen:scaleBySize(100)/100
-    local function text(value,font,size,x,y,width,align,color,wrap)
-        value = clean(value)
-        local face = Font:getFace(font,math.max(1,round(size*scale/dpi)))
-        local function measure(str)
-            local label=Text:new{text=str,face=face,padding=0}
-            local w=label:getSize().w
-            label:free()
-            return w<=px(width)
-        end
-        local function line(str,cy)
-            local label=Text:new{text=str,face=face,padding=0,max_width=px(width),fgcolor=color or black}
-            local dims=label:getSize()
-            local offset=align=="right" and dims.w or align=="center" and round(dims.w/2) or 0
-            label:paintTo(bb,px(x)-offset,px(cy)-round(dims.h/2))
-            label:free()
-        end
-        local key=wrap and (font..":"..size..":"..width..":"..value)
-        local cut=key and wraps[key]
-        if cut then
-            if cut==0 then return line(value,y) end
-            line(value:sub(1,cut-1),y-size*.62)
-            return line(value:sub(cut+1),y+size*.62)
-        end
-        if key then wraps[key]=0 end
-        if wrap and not measure(value) then
-            local ends={}
-            for j in value:gmatch("() ") do table.insert(ends,j) end
-            local low,high=0,#ends
-            while low<high do
-                local middle=math.ceil((low+high)/2)
-                if measure(value:sub(1,ends[middle]-1)) then low=middle else high=middle-1 end
-            end
-            if low>0 then
-                wraps[key]=ends[low]
-                line(value:sub(1,ends[low]-1),y-size*0.62)
-                line(value:sub(ends[low]+1),y+size*0.62)
-                return
-            end
-        end
-        line(value,y)
-    end
-    local function icon(name,x,y,size,dim,file)
-        local widget=Icon:new{icon=name,file=file,width=px(size),height=px(size),dim=dim}
-        widget:paintTo(bb,px(x-size/2),px(y-size/2))
-        widget:free()
-    end
-    return text,rect,icon
-end
-
-local function age(timestamp)
-    local time=tonumber(timestamp)
-    if not time then return "" end
-    if time>100000000000 then time=math.floor(time/1000) end
-    local elapsed=os.time()-time
-    if elapsed<60 then return "Now" end
-    if elapsed<3600 then return math.floor(elapsed/60).."m" end
-    if elapsed<86400 then return math.floor(elapsed/3600).."h" end
-    return os.date("%d %b",time)
-end
-
 function Browser:draw(bb)
-    local text,rect,icon=painter(bb,self.scale,self.wraps)
+    local text,rect,icon=self:header(bb)
     local w,h,col=self.w,self.h,self.split
     local s=self.state
-    local start,foot=148,h-72
-    self.hits={}
-    rect(0,0,w,h,white)
-    icon("home",42,39,40)
-    text("Home","tfont",23,75,39,130)
-    text("NewsBlur","NotoSerif-Bold.ttf",37,w/2,38,w-450,"center")
-    icon(nil,w-44,39,38,false,self.owner.path.."/reload.svg")
-    text("Refresh","tfont",23,w-75,39,130,"right")
-    self:hit(0,0,214,78,function() saved=nil;self:close() end)
-    self:hit(w-214,0,214,78,function() self:refresh() end)
-    rect(0,78,w,2,black)
+    local start=148
     if not s then
         text(self.loading or "Tap Refresh to load publishers.","cfont",31,w/2,h/2,w-80,"center",gray)
         return
@@ -658,48 +532,26 @@ function Browser:draw(bb)
             text("Tap All stories to read older articles.","cfont",25,x+area/2,h/2+62,area,"center",gray)
         end
     end
-    local storyH=self.body/self.pageSize
     for row=1,self.pageSize do
         local idx=(s.rightPage-1)*self.pageSize+row
         local story=s.stories[idx]
         if not story then break end
-        local top=start+(row-1)*storyH
         local unread=utils.isUnread(story)
         local feed=s.feeds[tostring(story.story_feed_id or story.feed_id or s.id)]
         local source=feed and feed.title or story.feed_title or s.feeds[s.id].title
         if s.id~=aggregate and type(story.author)=="string" and clean(story.author)~="" then
             source=story.author
         end
-        if unread then rect(x,top+storyH*.15-5,10,10,black) end
-        text(source,"tfont",18,x+(unread and 19 or 0),top+storyH*.15,area-135,nil,gray)
-        text(age(story.timestamp),"cfont",18,w-24,top+storyH*.15,112,"right",gray)
         local title=utils.replaceRightSingleQuoteEntities(story.story_title or story.title or "Untitled story")
-        text(title,unread and "NotoSerif-Bold.ttf" or "NotoSerif-Regular.ttf",
-            24,x,top+storyH*.50,area,nil,unread and black or gray,true)
         if story._roomSnippet==nil then
             local raw=story.story_content or story.content
             local sample=type(raw)=="string" and {story_content=raw:sub(1,4096)} or story
             local ok,snippet=pcall(utils.storySnippet,sample,180)
             story._roomSnippet=ok and snippet and util.fixUtf8(snippet,"") or ""
         end
-        if story._roomSnippet~="" then
-            text(story._roomSnippet,"cfont",19,x,top+storyH*.855,area,nil,gray)
-        end
-        if row<self.pageSize then rect(x,top+storyH-1,area,1,light) end
-        self:hit(col,top,w-col,storyH,function(held) self:article(idx,held) end,true)
+        self:headline(text,rect,row,idx,source,View.age(story.timestamp),title,story._roomSnippet,unread)
     end
-    rect(0,foot,w,2,black)
-    local function pager(left,origin,span,page,total,hasNext)
-        local cy=foot+36
-        local label=total and (page.." / "..total) or ("Page "..page)
-        icon("chevron.left",origin+span*.16,cy,40,page<=1)
-        text(label,"cfont",21,origin+span*.5,cy,span*.4,"center",gray)
-        icon("chevron.right",origin+span*.84,cy,40,not hasNext)
-        self:hit(origin,foot,span/2,100,function() self:page(left,-1) end)
-        self:hit(origin+span/2,foot,span/2,100,function() self:page(left,1) end)
-    end
-    pager(true,0,col,s.leftPage,self.sourcePages,s.leftPage<self.sourcePages)
-    pager(false,col,w-col,s.rightPage,nil,s.more or s.rightPage*self.pageSize<#s.stories)
+    self:footer(text,rect,icon,s.leftPage,self.sourcePages,s.rightPage,s.more or s.rightPage*self.pageSize<#s.stories)
 end
 
 function Browser:paintTo(bb)

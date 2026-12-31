@@ -1,6 +1,6 @@
 -- Minimal KOReader surface for the desktop preview. The real plugin owns
 -- layout, hit targets, menus, list state, article formatting and navigation.
-local _,host,width,height=...
+local _,host,width,height,start=...
 local mod=package.loaded
 local client=require("fixtures")
 mod.fontlist={browserFont=function(name)return host.hasFont and host:hasFont(name)end}
@@ -110,8 +110,13 @@ G_reader_settings={
     end,
 }
 os.getenv=noop
+client.instapaper.adoptApiState=noop
+client.instapaper.backgroundSync=noop
+function client.instapaper:showArticleActions()
+    host:notice("On Kindle, this menu offers Download, Open, Archive, Star and Delete.")
+end
 local ui={history={onShowHist=onlyKindle},bookinfo={},onClose=onlyKindle,
-    instapaper={onInstapaperUnread=onlyKindle,ensureOnlineAndLoggedIn=onlyKindle},
+    instapaper=client.instapaper,
     rssreader={onRSSReaderOffline=onlyKindle,openAccount=onlyKindle,accounts={
         getNewsBlurClient=function()return client end,
         getAccounts=function()return {{type="newsblur",name="Sample"}}end,
@@ -119,7 +124,12 @@ local ui={history={onShowHist=onlyKindle},bookinfo={},onClose=onlyKindle,
 UI:show(ui)
 local room=require("main"):new{ui=ui,path="."}
 room:showHome()
-room:openSection("newsblur")
+if start=="instapaper" or start=="saved" then
+    local browser=room:openSection("instapaper")
+    if start=="saved" then browser:article(1) end
+elseif start~="home" then
+    room:openSection("newsblur")
+end
 return function(_,action,x,y,direction)
     local w=stack[#stack]
     if action=="article" or action=="full" then
@@ -127,11 +137,13 @@ return function(_,action,x,y,direction)
         if action=="full" then stack[#stack]:fullText() end
     elseif action=="back" and w.options then w:toggleOptions()
     elseif action=="back" and #stack>2 then UI:close(w)
-    elseif action=="tap" or action=="swipe" then
+    elseif action=="tap" or action=="swipe" or action=="hold" then
         w:onGesture{ges=action,pos={x=x,y=y},direction=direction}
     end
     w=stack[#stack]
     w:paintTo(bb)
+    if w.box and w.browser.section=="instapaper" then return "saved" end
+    if w.section=="instapaper" then return "instapaper" end
     if w.box then return w.mode=="full" and "full" or "article" end
     if w.state then return "news" end
     return "home"
