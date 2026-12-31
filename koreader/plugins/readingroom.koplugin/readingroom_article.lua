@@ -8,6 +8,7 @@ local Info = require("ui/widget/infomessage")
 local BB = require("ffi/blitbuffer")
 local Network = require("ui/network/manager")
 local Assets = require("rssreader_html_resources")
+local Tools=require("readingroom_reader_tools")
 local Cache=require("readingroom_cache")
 local Images = require("readingroom_images")
 local Tables = require("readingroom_tables")
@@ -75,7 +76,12 @@ function Reader:init()
     self.dimen=Screen:getSize()
     self.scale=math.min(self.dimen.w/1000,self.dimen.h/880)
     self.w,self.h=self.dimen.w/self.scale,self.dimen.h/self.scale
+    self.gutter=G_reader_settings:readSetting("readingroom_gutter") or 2
+    self.align=G_reader_settings:readSetting("readingroom_align") or 1
+    self.paragraph=G_reader_settings:readSetting("readingroom_paragraph") or 2
+    self.progress=G_reader_settings:readSetting("readingroom_progress")~=false
     self.margin=round(math.min(88,self.w*.047)*self.scale)
+    pcall(Tools.position,self,false)
     local selected=G_reader_settings:readSetting(familySetting)
     self.family=1
     for i,item in ipairs(families) do
@@ -127,7 +133,10 @@ function Reader:layout(mode,font)
         Cache.lookup(self.cache,self.parts[mode],self.files)
     end
     local part=self.parts[mode]
-    local body=Tables.render(Images.render(part,self.files),(self.dimen.w-2*self.margin)/round(font*self.scale))
+    local margin=round(math.min(120,self.w*({.022,.047,.082})[self.gutter])*self.scale)
+    local body=Tables.render(Images.render(part,self.files),(self.dimen.w-2*margin)/round(font*self.scale))
+    body=Tools.decorate(part,body)
+    require("readingroom_ui").minutes(story,mode=="full" and story._roomFull or story.story_content)
     local pictures=part.loaded>0
     if not body:gsub("<[^>]*>",""):find("%S") and not pictures then
         if mode=="full" and part.count==0 then return false end
@@ -136,7 +145,7 @@ function Reader:layout(mode,font)
     end
     local top=round(34*self.scale)
     local bottom=barHeight+20
-    local box=Html:new{dialog=self,dimen=Geom:new{x=0,y=0,w=self.dimen.w-2*self.margin,
+    local box=Html:new{dialog=self,dimen=Geom:new{x=0,y=0,w=self.dimen.w-2*margin,
         h=self.dimen.h-top-round(bottom*self.scale)}}
     local ok=pcall(function()
         local declarations,family=Fonts.style(families[self.family],self.base)
@@ -148,6 +157,8 @@ function Reader:layout(mode,font)
             end
         end
         local style=declarations..css.."body {font-family:"..family..";line-height:"..spacing[self.spacing]..";}"
+        style=style.."p {margin-bottom:"..({".35",".72","1.08"})[self.paragraph].."em;text-align:"
+            ..(self.align==2 and "justify" or "left")..";}"
         if pictures then style=style.."img { max-height:"..math.floor(box.dimen.h*.83).."pt; }" end
         box:setContent(self.header..body,style,round(font*self.scale),false,false,self.base)
         assert(box.page_count>0)
@@ -170,6 +181,7 @@ function Reader:layout(mode,font)
         return false
     end
     if self.box then self.box:free() end
+    self.margin=margin
     self.top=top
     self.box,self.mode,self.font=box,mode,font
     if UI:isWidgetShown(self) then UI:setDirty(self,"ui") end
@@ -339,6 +351,7 @@ function Reader:close()
 end
 function Reader:onCloseWidget()
     self.closed=true
+    if self.moved then pcall(Tools.position,self,true) end
     if self.moved and self.browser.saveProgress then
         self.browser.owner:attempt(function() self.browser:saveProgress(self.story) end)
     end
@@ -349,6 +362,7 @@ function Reader:onSetDimensions() self:close() end
 -- Opening and dismissing the popup must leave the existing page intact.
 function Reader:toggleOptions()
     self.options=not self.options
+    self.layoutPanel=false
     self.anchor=self.options and (self.box.page_number-1)/self.box.page_count or nil
     self.controls,self.dragLight=nil,nil
     UI:setDirty(self,"ui")
@@ -439,6 +453,32 @@ function Reader:drawOptions(bb,text)
         panel(left+30,y-31,width-60,2,0,light)
         y=y+18
     end
+    if self.layoutPanel then
+        local function options(title,field,labels)
+            label(title,y)
+            for i,name in ipairs(labels) do
+                local cell=area/#labels
+                button(start+(i-1)*cell,y,cell,name,self[field]==i,function()
+                    self:change(field,"readingroom_"..field,i)
+                end)
+            end
+            y=y+78
+        end
+        options("Margins","gutter",{"Narrow","Normal","Wide"})
+        options("Paragraphs","paragraph",{"Close","Normal","Open"})
+        options("Alignment","align",{"Left","Justified"})
+        label("Progress",y)
+        button(start,y,area/2,self.progress and "On" or "Off",self.progress,function()
+            self.progress=not self.progress
+            G_reader_settings:saveSetting("readingroom_progress",self.progress)
+            UI:setDirty(self,"ui")
+        end)
+        button(start+area/2,y,area/2,"Back to fonts",false,function()
+            self.layoutPanel=false
+            UI:setDirty(self,"ui")
+        end)
+        return
+    end
     label("Typeface",y)
     for i,item in ipairs(families) do
         button(start+((i-1)%3)*span,y+math.floor((i-1)/3)*78,span,item.name,self.family==i,function()
@@ -450,7 +490,10 @@ function Reader:drawOptions(bb,text)
     button(start,y,span,"A−",false,function()
         self:change("font",setting,math.max(23,self.font-2))
     end)
-    text(tostring(self.font),"tfont",25,start+area/2,y,span,"center")
+    button(start+span,y,span,self.font.." · Layout",false,function()
+        self.layoutPanel=true
+        UI:setDirty(self,"ui")
+    end,nil,"Page layout")
     button(start+span*2,y,span,"A+",false,function()
         self:change("font",setting,math.min(43,self.font+2))
     end)
@@ -525,7 +568,7 @@ function Reader:onGesture(g)
             if not popup or x<popup.left or x>=popup.right or y<popup.top or y>=popup.bottom then
                 self:toggleOptions()
             end
-        elseif footer then
+        elseif footer and not self.immersive then
             if g.ges~="tap" then return end
             -- Pick the closest control. The page counter is a dead zone.
             local nearest,distance=nil,.069
@@ -533,6 +576,7 @@ function Reader:onGesture(g)
                 local delta=math.abs(x/self.w-position)
                 if delta<distance then nearest,distance=action,delta end
             end
+            if nearest=="page" and distance<.043 then return Tools.contents(self,1) end
             if nearest and nearest~="page" then return self:barTap(nearest) end
         elseif g.ges=="swipe" then
             if g.direction=="west" or g.direction=="north" then self:turn(1)
@@ -541,7 +585,7 @@ function Reader:onGesture(g)
             require("readingroom_links").menu(self,self.link,true)
         elseif g.ges=="tap" then
             local part=self.parts[self.mode]
-            if (part.links or self.link) and self.box.getLinkByPosition then
+            if (part.links or self.link or part.loaded>0) and self.box.getLinkByPosition then
                 local ok,hit=pcall(self.box.getLinkByPosition,self.box,{x=g.pos.x-self.margin,y=g.pos.y-self.top})
                 if ok and hit then
                     -- MuPDF resolves local references to zero-based pages.
@@ -549,10 +593,15 @@ function Reader:onGesture(g)
                         if hit.page+1==self.box.page_number then return end
                         return self:turn(hit.page+1-self.box.page_number)
                     end
+                    if hit.uri and Tools.handle(self,hit.uri) then return end
                     if hit.uri then return require("readingroom_links").menu(self,hit.uri) end
                 end
             end
-            self:turn(x<self.w*.36 and -1 or 1)
+            if math.abs(x/self.w-.5)<.075 or (footer and self.immersive) then
+                self.immersive=not self.immersive
+                return UI:setDirty(self,"ui")
+            end
+            self:turn(x<self.w*.425 and -1 or 1)
         end
     end)
     return true
@@ -564,6 +613,7 @@ function Reader:draw(bb)
     rect(0,0,w,h,white)
     Weight.apply(box,self.bold)
     box:paintTo(bb,self.margin,self.top)
+    if self.immersive then return end
     if self.options then self:drawOptions(bb,text) end
     local bar,cy=self.bar,h-barHeight/2
     rect(0,h-barHeight,w,2,light)
@@ -589,7 +639,12 @@ function Reader:draw(bb)
     end
     icon("text",w*bar.type,cy,45)
     if self.options then rect(w*bar.type-30,h-barHeight,60,5,black) end
-    text(box.page_number.." / "..box.page_count,"cfont",24,w*bar.page,cy,w*.152,"center",gray)
+    local count=tonumber(self.story.word_count or (self.story.bookmark and self.story.bookmark.word_count)) or self.story._words
+    local minutes=self.progress and not self.busy and count and count>0 and box.page_count>1
+        and math.ceil(count*(box.page_count-box.page_number+1)/box.page_count/220)
+    if self.progress then rect(0,h-barHeight,round(w*box.page_number/box.page_count),3,black) end
+    text(box.page_number.." / "..box.page_count,"cfont",24,w*bar.page,cy-(minutes and 12 or 0),w*.152,"center",gray)
+    if minutes then text(minutes.." min left","cfont",17,w*bar.page,cy+17,w*.13,"center",gray) end
     if self.busy then icon("more",w*bar.page,cy+31,23) end
 end
 

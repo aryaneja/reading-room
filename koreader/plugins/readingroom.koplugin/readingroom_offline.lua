@@ -400,7 +400,9 @@ function Offline.menu(owner)
                     if owner.downloads then owner.downloads[service]=nil end
                     local _,id=account(owner,service)
                     if id then
-                        store.remove(store.location(service,id))
+                        local file=store.location(service,id)
+                        store.remove(file)
+                        if service=="newsblur" then store.remove(file..".positions") end
                         pcall(require("readingroom_cache").clear,service,id)
                     end
                 end

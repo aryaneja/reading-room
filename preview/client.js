@@ -159,6 +159,31 @@ const host={
     }
     ctx.restore()
   },
+  locate(title){
+    for(const heading of column.querySelectorAll('h1,h2,h3,h4,h5,h6')){
+      if(heading.textContent.trim()===title)
+        return 1+Math.floor((heading.getBoundingClientRect().left-column.getBoundingClientRect().left+.5)/page.getBoundingClientRect().width)
+    }
+  },
+  zoom(){
+    const dialog=document.createElement('dialog')
+    const image=document.createElement('img')
+    image.src=bundle.assets['rail.svg']
+    image.alt='Sample illustration'
+    image.style.cssText='width:85vw;display:block;cursor:zoom-in'
+    image.onclick=()=>{
+      image.style.width=image.style.width==='85vw'?'170vw':'85vw'
+      image.style.cursor=image.style.width==='85vw'?'zoom-in':'zoom-out'
+    }
+    const close=document.createElement('button')
+    close.textContent='Close'
+    close.style.cssText='position:sticky;left:0;top:0'
+    close.onclick=()=>dialog.close()
+    dialog.append(close,image)
+    dialog.onclose=()=>dialog.remove()
+    document.body.append(dialog)
+    dialog.showModal()
+  },
   linkAt(x,y){
     const bounds=page.getBoundingClientRect(),scale=bounds.width/page.offsetWidth
     for(const a of column.querySelectorAll('a[href]')){
@@ -288,7 +313,7 @@ paper.onpointerup=e=>{
   start=null
 }
 document.addEventListener('keydown',e=>{
-  if(e.target===zoom||e.target===scene||e.altKey||e.metaKey||e.ctrlKey)return
+  if(document.querySelector('dialog[open]')||e.target===zoom||e.target===scene||e.altKey||e.metaKey||e.ctrlKey)return
   if(e.key==='Escape')run('back')
   if(['ArrowLeft','ArrowRight'].includes(e.key)){
     e.preventDefault()

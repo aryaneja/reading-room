@@ -60,6 +60,10 @@ function Html:getLinkByPosition(pos)
     if type(href)=="number" then return {page=href} end
     if href then return {uri=href} end
 end
+function Html:_findMatchesOnPage(n,title)
+    return host.locate and host:locate(title)==n
+end
+function Html:zoom(path)if host.zoom then host:zoom(path) end end
 function Html:setPageNumber(n) self.page_number=n end
 function Html:setStrokeLevel(level) self.stroke=level end
 function Html:paintTo(_,x,y) host:page(x,y,self.page_number,self.stroke) end

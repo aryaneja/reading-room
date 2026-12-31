@@ -49,9 +49,13 @@ In **Aa**, tap or drag a brightness or warmth bar, or use **−** and **+** for 
 
 Lists show the publication, headline and estimated reading time at 220 words per minute. The estimate uses the service’s word count or the available article text. A short feed excerpt can underestimate the full article. Instapaper articles without counts get estimates once opened. Archiving and deleting update the cached list in place.
 
+Tap the centre of an article to hide or restore the toolbar without repaginating. Tap the page count to jump to a heading, the beginning or end, or open an image. Tap an unlinked image for KOReader’s zoom and pan viewer. Links on images keep their original destination.
+
+Tap **Aa → Layout** (beside the font size) to adjust margins, paragraph spacing, alignment and the progress line with estimated minutes remaining. NewsBlur retains the last 100 article positions on this device. Reopen the same story in **All** to resume it. Instapaper uses its synced positions.
+
 ### Article formatting
 
-Tap a footnote reference to jump to its page when the article supplies a matching anchor. Long URLs and code lines wrap on small screens. If an image has a description, the reader shows it while the image is unavailable. The Instapaper **I** also saves pages opened with **Read here**.
+Short footnotes with recognizable note IDs open in a popup. Other internal links jump to the matching page when the article supplies an anchor. Long URLs and code lines wrap on small screens. If an image has a description, the reader shows it while the image is unavailable. The Instapaper **I** also saves pages opened with **Read here**.
 
 Articles keep headings, quotes, lists, code and tables when the service supplies HTML. Compact tables show the caption above the grid. Wide tables and merged cells use a vertical layout, with short column headings repeated beside the values when possible. Newsletter layout tables flow as ordinary text.
 

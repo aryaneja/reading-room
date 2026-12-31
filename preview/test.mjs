@@ -1030,3 +1030,44 @@ assert(#queue.pending(owner,"instapaper")==0 and #queue.pending(owner,"newsblur"
 assert(not offline.instapaperBody(owner,"1") and news.client.read[first.story_hash])
 `, 'offline edits, restart, failed sync, account isolation and retry')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{notice:msg=>assert.equal(msg,"Queued for Instapaper.")}})
 console.log('Passed offline edits, restart, failed sync, account isolation and retry')
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local ui,net=m["ui/uimanager"],m["ui/network/manager"]
+local function top()return ui:getTopmostVisibleWidget()end
+local news=top()
+local owner=news.owner
+local offline=require("readingroom_offline")
+news:article(1)
+local reader=top()
+local original=reader.box
+dispatch(nil,"tap",500,550)
+assert(reader.immersive and reader.box==original)
+dispatch(nil,"tap",500,550)
+assert(not reader.immersive and reader.box==original)
+reader:turn(2)
+dispatch(nil,"tap",315,1290)
+for _,control in ipairs(reader.controls) do
+    if control.hint=="Page layout" then control.fn() end
+end
+dispatch(nil,"paint")
+assert(reader.layoutPanel)
+local margin=reader.margin
+reader.controls[11].fn()
+assert(reader.margin>margin and reader.box.page_number==3)
+reader:toggleOptions()
+local tools=require("readingroom_reader_tools")
+assert(tools.handle(reader,"https://readingroom.invalid/photo/1"))
+local part={}
+local note=tools.decorate(part,'<a href="#rr-fn:1">1</a><p id="rr-fn:1">A small note.</p>')
+assert(note:find("note/rr-fn:1",1,true) and part.notes["rr-fn:1"]=="A small note.")
+reader:close()
+news.state.stories[1]._roomPosition=nil
+news:article(1)
+assert(top().box.page_number==3)
+dispatch(nil,"tap",450,1290)
+assert(top().buttons and #top().buttons>=3)
+`, 'immersive reading, layout, zoom, notes and resume')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{zoom:path=>assert(path.endsWith('rail.svg'))}})
+console.log('Passed immersive reading, layout, zoom, notes and resume')
