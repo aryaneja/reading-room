@@ -49,7 +49,7 @@ const hints={
   'chevron.left':'Back to stories',article:'Show full text for this publication',
   'article.fill':'Use the feed for this publication',text:'Reading settings',
   'chevron.first':'Previous story','chevron.last':'Next story',
-  mail:'Mark unread','mail.fill':'Mark read',save:'Save to Instapaper',
+  mail:'Mark unread','mail.fill':'Mark read',save:'Save to Instapaper','save.fill':'Saved to Instapaper',
   'star.empty':'Star article','star.full':'Starred',archive:'Archive article',delete:'Delete article…'
 }
 let controls=[], labels=[], paintingPage=false
@@ -79,11 +79,11 @@ const host={
     }else window.open(url.href,'_blank','noopener,noreferrer')
     return true
   },
-  hit(x,y,w,h,holdable){
+  hit(x,y,w,h,holdable,hint){
     if(!choices.hidden)return
     const label=labels.filter(t=>t.x>=x && t.x<x+w && t.y>=y && t.y<y+h).map(t=>t.text).join(' ')
       || (y<5 ? (x===0?'Menu':'Refresh') : x<canvas.width*.25 || x===Math.round(canvas.width*.34)?'Previous page':'Next page')
-    target(label,x,y,w,h)
+    target(hint||label,x,y,w,h)
     if(holdable)target('Actions for '+label,x,y,w,h,'hold')
   },
   dialog(title,labels){
@@ -213,6 +213,12 @@ function run(action,...args){
   choices.hidden=true
   try{
     const view=dispatch(action,...args)
+    const brightness=preferences.get('brightness')??18
+    const warmth=preferences.get('warmth')??0
+    const dark=preferences.get('night_mode')
+    // Simulate reflected light even with the frontlight at zero.
+    paper.style.filter=(dark?'invert(1) ':'')+
+      'brightness('+(0.55+brightness/40)+') sepia('+(warmth*brightness/2400)+')'
     if(view==='news'||view==='instapaper')page.style.display='none'
     paper.dataset.view=view
     if(choices.hidden && paintingPage && !targets.childElementCount){
@@ -268,7 +274,7 @@ paper.onpointerup=e=>{
   if(!start)return
   const [x,y]=point(e),dx=x-start[0],dy=y-start[1]
   const direction=Math.abs(dx)>Math.abs(dy)?(dx>0?'east':'west'):(dy>0?'south':'north')
-  if(Math.hypot(dx,dy)>55)run('swipe',...start,direction)
+  if(Math.hypot(dx,dy)>55)run('swipe',...start,direction,x)
   else if(e.timeStamp-pressedAt>=550)run('hold',...start)
   else run('tap',x,y)
   start=null

@@ -101,7 +101,7 @@ function Links.menu(reader,target,current)
             end)
         end})
     end
-    table.insert(rows,{"Save to Instapaper",function()
+    local function save()
         if not plugin or not plugin:isLoggedIn() or not plugin.apiAddBookmark then
             return notice("Sign in to Instapaper first.")
         end
@@ -111,14 +111,16 @@ function Links.menu(reader,target,current)
             local api=setmetatable({settings={saveSetting=function()end,flush=function()end}},{__index=plugin})
             return api:apiAddBookmark({url=link})
         end,function(ok)
-            if ok and plugin._readingRoom and plugin.oauth_token==token then
-                local unread=plugin._readingRoom.lists.unread
+            if ok and plugin.oauth_token==token then
+                if link==reader.link then reader.saved=true end
+                local unread=plugin._readingRoom and plugin._readingRoom.lists.unread
                 if unread then unread.updated=0 end
             end
             notice(ok and "Saved to Instapaper." or "Couldn’t save to Instapaper.")
         end)
-    end})
-    if current=="save" then return rows[1][2]() end
+    end
+    if current=="save" then return save() end
+    table.insert(rows,{"Save to Instapaper",save})
     local device=require("device")
     local label=device.isKindle and device:isKindle() and "Kindle browser (exits KOReader)" or "Open in browser"
     table.insert(rows,{label,function()

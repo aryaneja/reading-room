@@ -34,7 +34,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   }
   const tap=(x,y)=>send('tap',x,y)
   const choose=n=>send('choose',n)
-  const storyStep=step=>tap(w*(step>0 ? .93 : .77),h-46)
+  const storyStep=step=>tap(w*(step>0 ? .935 : .81),h-46)
   const publisher=i=>tap(60,148+row*(i+.5))
   assert.equal(send('paint'),'news')
   assert(labels.includes('The return of the night train'))
@@ -73,6 +73,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   assert(hasPicture && !content.includes('Breakfast at the border'))
   assert(icons.includes('./icons/article.svg'))
   assert(icons.includes('./icons/mail.svg'))
+  assert(icons.includes('./icons/save.svg'))
   tap(.61*w,h-46)
   assert(icons.includes('./icons/mail.fill.svg'))
   tap(.61*w,h-46)
@@ -86,10 +87,11 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   send('swipe',500,300,'west')
   assert.equal(page,2)
   const originalLayouts=layouts
-  const start=Math.max(44,w*.35-450)+174,span=698/3,firstRow=h-400
-  const popup=()=>tap(w*.35,h-46)
+  const start=Math.max(44,w*.315-450)+174,span=698/3,firstRow=h-400
+  const popup=()=>tap(w*.315,h-46)
   popup()
   assert(labels.includes('Typeface') && labels.includes('Bold') && labels.includes('2 / 3'))
+  assert(['Brightness','Warmth','Dark mode'].every(label=>labels.includes(label)))
   assert.equal(layouts,originalLayouts)
   tap(w*.9,30) // Outside dismisses without following the tap through.
   assert.equal(page,2)
@@ -489,6 +491,10 @@ console.log('Passed offline fallback, reconnect, automatic images and retry')
   tap(540,350)
   choose('Open in browser')
   assert.equal(browserUrl,link)
+  tap(695,1280)
+  assert.equal(notes.at(-1),'Saved to Instapaper.')
+  tap(695,1280)
+  assert.equal(notes.at(-1),'Already saved to Instapaper.')
   link='https://rail.example/timetable'
   assert(html.includes('href="'+link+'"'))
   tap(540,350)
@@ -650,3 +656,69 @@ dispatch(nil,"choose",1)
 assert(url and url==reader.link and ui:getTopmostVisibleWidget()==reader)
 `, 'auto-downloads')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>1})
 console.log('Passed automatic downloads, page offsets, cache reuse, pruning, opt-out and InkSurf return')
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local ui=m['ui/uimanager']
+dispatch(nil,"article")
+local reader=ui:getTopmostVisibleWidget()
+local box=reader.box
+dispatch(nil,"swipe",750,300,"west")
+dispatch(nil,"tap",315,1280)
+local power=m.device:getPowerDevice()
+local function tapHint(name)
+    for _,c in ipairs(reader.controls) do
+        if c.hint==name then
+            dispatch(nil,"tap",c.x+c.w/2,c.y+c.h/2)
+            return
+        end
+    end
+    error("No button "..name)
+end
+tapHint("Increase Brightness")
+assert(power:frontlightIntensity()==19)
+tapHint("Decrease Brightness")
+assert(power:frontlightIntensity()==18)
+tapHint("Increase Warmth")
+assert(power:frontlightWarmth()==4)
+local light=reader.controls[3]
+local warm=reader.controls[6]
+dispatch(nil,"swipe",light.x+100,light.y+30,"west",light.x-50)
+assert(power:frontlightIntensity()==0)
+tapHint("Decrease Brightness")
+assert(power:frontlightIntensity()==0)
+tapHint("Increase Brightness")
+assert(power:frontlightIntensity()==1)
+dispatch(nil,"tap",warm.x+warm.w/2,warm.y+30)
+assert(power:frontlightWarmth()==50)
+reader:onGesture{ges="pan",pos={x=840,y=warm.y},start_pos={x=warm.x+100,y=warm.y+20}}
+assert(power:frontlightWarmth()==50)
+reader:onGesture{ges="pan_release",pos={x=830,y=warm.y}}
+assert(power:frontlightWarmth()==100)
+tapHint("Dark mode On")
+assert(G_reader_settings.night_mode==true)
+tapHint("Dark mode Off")
+assert(G_reader_settings.night_mode==false)
+assert(reader.options and reader.box==box and box.page_number==2)
+dispatch(nil,"back")
+local plugin=reader.browser.owner.ui.instapaper
+local calls=0
+function plugin:apiAddBookmark(params)
+    calls=calls+1
+    assert(params.url==reader.link)
+    return calls==2
+end
+dispatch(nil,"tap",695,1280)
+assert(not reader.saved and calls==1)
+dispatch(nil,"tap",695,1280)
+assert(reader.saved and calls==2)
+dispatch(nil,"tap",695,1280)
+assert(calls==2 and ui:getTopmostVisibleWidget()==reader and reader.box==box and box.page_number==2)
+m.device.hasNaturalLight=function() return false end
+assert(#require("readingroom_device").lights()==1)
+m.device.hasFrontlight=function() return false end
+assert(#require("readingroom_device").lights()==0)
+`, 'reader-controls')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice(){},layout:()=>3})
+console.log('Passed light controls, dark mode, page retention, one-tap save and retry')

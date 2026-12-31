@@ -22,7 +22,18 @@ mod["ui/widget/container/inputcontainer"]=Widget
 mod["ui/geometry"]=Widget
 mod["ffi/blitbuffer"]={COLOR_BLACK=0,COLOR_WHITE=255,COLOR_GRAY_4=68,COLOR_GRAY_E=238,COLOR_GRAY_B=187}
 local screen={getSize=function()return {w=width,h=height}end,scaleBySize=function(_,n)return n*2 end}
-mod.device={screen=screen,getPowerDevice=function()return {getCapacity=function()return 86 end}end}
+-- Model Paperwhite levels without changing the computer's display settings.
+local power={fl_min=0,fl_max=24,fl_warmth_min=0,fl_warmth_max=24,
+    getCapacity=function()return 86 end,updateResumeFrontlightState=noop}
+function power:frontlightIntensity()return G_reader_settings:readSetting("brightness") or 18 end
+function power:setIntensity(n)G_reader_settings:saveSetting("brightness",n)end
+function power:turnOffFrontlight()self:setIntensity(0)end
+function power:toNativeWarmth(n)return math.floor(n*24/100+.5)end
+function power:fromNativeWarmth(n)return math.floor(n*100/24+.5)end
+function power:frontlightWarmth()return G_reader_settings:readSetting("warmth") or 0 end
+function power:setWarmth(n)G_reader_settings:saveSetting("warmth",n)end
+mod.device={screen=screen,getPowerDevice=function()return power end,
+    hasFrontlight=function()return true end,hasNaturalLight=function()return true end}
 function mod.device:canOpenLink()return host.openBrowser~=nil end
 function mod.device:openLink(link)return host:openBrowser(link)end
 mod["ui/font"]={getFace=function(_,name,size)return {name=name,size=size*2}end}
@@ -158,6 +169,7 @@ client.instapaper.oauth_token="sample"
 client.instapaper.adoptApiState=noop
 client.instapaper.backgroundSync=noop
 local ui={onClose=onlyKindle,
+    devicelistener={onSetNightMode=function(_,enabled)G_reader_settings:saveSetting("night_mode",enabled)end},
     instapaper=client.instapaper,
     rssreader={onRSSReaderOffline=onlyKindle,openAccount=onlyKindle,accounts={
         getNewsBlurClient=function()return client end,
@@ -168,7 +180,7 @@ local room=require("main"):new{ui=ui,path="."}
 room:start((start=="instapaper" or start=="saved") and "instapaper" or "newsblur")
 if host.autoDownload then require("readingroom_offline").auto(room) end
 if start=="saved" then stack[#stack]:article(1) end
-return function(_,action,x,y,direction)
+return function(_,action,x,y,direction,endX)
     local w=stack[#stack]
     if w.buttons then
         if action=="choose" and w.buttons[x] then w.buttons[x][1].callback()
@@ -181,7 +193,7 @@ return function(_,action,x,y,direction)
     elseif action=="back" and w.options then w:toggleOptions()
     elseif action=="back" and #stack>2 then UI:close(w)
     elseif action=="tap" or action=="swipe" or action=="hold" then
-        w:onGesture{ges=action,pos={x=x,y=y},direction=direction}
+        w:onGesture{ges=action,pos={x=x,y=y},direction=direction,end_pos=endX and {x=endX}}
     end
     w=stack[#stack]
     if w.buttons then
@@ -198,7 +210,7 @@ return function(_,action,x,y,direction)
         for _,hit in ipairs(items or {}) do
             local scale=w.scale
             host:hit(hit.x*scale,hit.y*scale,(hit.w or hit.right-hit.x)*scale,
-                (hit.h or hit.bottom-hit.y)*scale,hit.holdable or false)
+                (hit.h or hit.bottom-hit.y)*scale,hit.holdable or false,hit.hint)
         end
     end
     if w.box and w.browser.section=="instapaper" then return "saved" end

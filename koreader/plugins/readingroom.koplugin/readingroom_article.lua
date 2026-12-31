@@ -23,7 +23,7 @@ local familySetting="readingroom_news_font_family"
 local spacingSetting="readingroom_news_line_spacing"
 local boldSetting="readingroom_news_bold"
 local extraRows=78*math.floor((#families-1)/3)
-local panelHeight=346+extraRows
+local typeHeight=346+extraRows
 local barHeight=92
 local sequence=0
 local css=[[
@@ -311,7 +311,7 @@ function Reader:onSetDimensions() self:close() end
 function Reader:toggleOptions()
     self.options=not self.options
     self.anchor=self.options and (self.box.page_number-1)/self.box.page_count or nil
-    self.controls=nil
+    self.controls,self.dragLight=nil,nil
     UI:setDirty(self,"ui")
 end
 
@@ -334,6 +334,11 @@ function Reader:change(field,key,value)
 end
 
 function Reader:drawOptions(bb,text)
+    local lights=require("readingroom_device").lights()
+    local listener=self.browser.owner.ui.devicelistener
+    local night=listener and listener.onSetNightMode
+    local rows=#lights+(night and 1 or 0)
+    local panelHeight=typeHeight+(rows>0 and rows*78+18 or 0)
     local width=900
     local left=math.max(44,self.w*self.bar.type-width/2)
     local top=self.h-barHeight-18-panelHeight
@@ -351,12 +356,50 @@ function Reader:drawOptions(bb,text)
     local function label(title,y)
         text(title,"tfont",23,left+26,y,138)
     end
-    local function button(x,y,w,title,selected,fn,face)
+    local function button(x,y,w,title,selected,fn,face,hint)
         panel(x+4,y-31,w-8,62,9,selected and black or BB.COLOR_GRAY_E)
         text(title,face or "tfont",23,x+w/2,y,w-18,"center",selected and white or black)
-        table.insert(self.controls,{x=x,y=y-37,w=w,h=74,fn=fn})
+        table.insert(self.controls,{x=x,y=y-37,w=w,h=74,fn=fn,hint=hint})
     end
     local y=top+56
+    for _,row in ipairs(lights) do
+        local level,low,high=row.value,row.min,row.max
+        local function set(n)
+            n=math.max(low,math.min(high,n))
+            if n==level then return end
+            row.set(n)
+            UI:setDirty(self,"ui")
+        end
+        label(row.title,y)
+        button(start,y,92,"−",false,function()set(level-1)end,nil,"Decrease "..row.title)
+        button(start+area-92,y,92,"+",false,function()set(level+1)end,nil,"Increase "..row.title)
+        local track,length=start+118,area-288
+        local fill=round(length*(level-low)/(high-low))
+        panel(track,y-5,length,10,5,light)
+        if fill>0 then panel(track,y-5,fill,10,5,black) end
+        panel(track+fill-14,y-14,28,28,14,black)
+        text(tostring(level),"tfont",25,start+area-130,y,64,"center")
+        table.insert(self.controls,{x=track-20,y=y-37,w=length+40,h=74,slider=true,
+            hint=row.title.." "..level.." of "..high,fn=function(x)
+                set(low+round((x-track)*(high-low)/length))
+            end})
+        y=y+78
+    end
+    if night then
+        local dark=G_reader_settings:readSetting("night_mode")==true
+        label("Dark mode",y)
+        for i,title in ipairs({"Off","On"}) do
+            local enabled=i==2
+            button(start+(i-1)*area/2,y,area/2,title,dark==enabled,function()
+                listener:onSetNightMode(enabled)
+            end,nil,"Dark mode "..title)
+        end
+        y=y+78
+    end
+    if rows>0 then
+        panel(left+30,y-31,width-60,2,0,light)
+        y=y+18
+    end
     label("Typeface",y)
     for i,item in ipairs(families) do
         button(start+((i-1)%3)*span,y+math.floor((i-1)/3)*78,span,item.name,self.family==i,function()
@@ -389,7 +432,7 @@ function Reader:drawOptions(bb,text)
 end
 
 -- The footer is the only chrome. Positions also define the touch targets.
-local newsBar={back=.07,mode=.21,type=.35,page=.48,unread=.61,prev=.76,next=.925}
+local newsBar={back=.065,mode=.19,type=.315,page=.45,unread=.58,save=.695,prev=.81,next=.935}
 local linkBar={back=.07,type=.35,page=.50,save=.925}
 local savedBar={back=.07,star=.21,type=.35,page=.50,delete=.74,archive=.925}
 
@@ -405,7 +448,9 @@ function Reader:barTap(action)
     elseif action=="star" then self.browser:star(self.story,self)
     elseif action=="delete" or action=="archive" then
         self.browser:manage(self.story,action,self)
-    elseif action=="save" then require("readingroom_links").menu(self,self.link,true)
+    elseif action=="save" then
+        if self.bar==newsBar and self.saved then return notice("Already saved to Instapaper.") end
+        require("readingroom_links").menu(self,self.link,self.bar==newsBar and "save" or true)
     elseif action=="unread" then
         self.browser:setUnread(self.story,not self.story._roomUnread)
         UI:setDirty(self,"ui")
@@ -419,23 +464,37 @@ function Reader:onGesture(g)
         local x,y=g.pos.x/self.scale,g.pos.y/self.scale
         local footer=y>=self.h-barHeight
         if self.options then
-            if g.ges~="tap" then return end
+            -- Commit a drag on release to avoid a full e-ink repaint per step.
+            local dragging=self.dragLight
+            self.dragLight=nil
+            if g.ges=="pan_release" and dragging then return dragging(x) end
+            if g.ges=="pan" and g.start_pos then
+                x,y=g.start_pos.x/self.scale,g.start_pos.y/self.scale
+            elseif g.ges~="tap" and g.ges~="swipe" then return end
             for _,button in ipairs(self.controls or {}) do
                 if x>=button.x and x<button.x+button.w and y>=button.y and y<button.y+button.h then
-                    return button.fn()
+                    if g.ges=="tap" then return button.fn(x) end
+                    if button.slider then
+                        if g.end_pos then return button.fn(g.end_pos.x/self.scale) end
+                        self.dragLight=button.fn
+                    end
+                    return
                 end
             end
+            if g.ges~="tap" then return end
             local popup=self.popup
             if not popup or x<popup.left or x>=popup.right or y<popup.top or y>=popup.bottom then
                 self:toggleOptions()
             end
         elseif footer then
             if g.ges~="tap" then return end
+            -- Pick the closest control. The page counter is a dead zone.
+            local nearest,distance=nil,.069
             for action,position in pairs(self.bar) do
-                if action~="page" and math.abs(x/self.w-position)<.069 then
-                    return self:barTap(action)
-                end
+                local delta=math.abs(x/self.w-position)
+                if delta<distance then nearest,distance=action,delta end
             end
+            if nearest and nearest~="page" then return self:barTap(nearest) end
         elseif g.ges=="swipe" then
             if g.direction=="west" or g.direction=="north" then self:turn(1)
             elseif g.direction=="east" or g.direction=="south" then self:turn(-1) end
@@ -466,6 +525,7 @@ function Reader:draw(bb)
     if bar.mode then
         local s=self.browser.state
         icon(self.story._roomUnread and "mail.fill" or "mail",w*bar.unread,cy,40)
+        icon(self.saved and "save.fill" or "save",w*bar.save,cy,40,not self.link or self.busy~=nil)
         icon("chevron.first",w*bar.prev,cy,41,self.index<=1 or self.busy~=nil)
         icon("chevron.last",w*bar.next,cy,41,(self.index>=#s.stories and not s.more) or self.busy~=nil)
         icon(self.mode=="full" and "article.fill" or "article",w*bar.mode,cy,42)

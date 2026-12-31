@@ -39,11 +39,13 @@ koreader/plugins/readingroom.koplugin/icons/…
 | Where | What to do |
 | --- | --- |
 | NewsBlur | Filter publishers and headlines independently with **Unread** or **All**. Hold a headline to mark it read or unread, or save it to Instapaper. |
-| NewsBlur article | Tap the envelope to mark the story unread. A filled envelope means unread. Tap the document to switch between feed and full text. The choice is remembered per publication. Double arrows switch stories. |
+| NewsBlur article | Tap the bookmark to save the original link to Instapaper. It fills in when the save succeeds. The envelope marks a story unread. Tap the document to switch between feed and full text. The choice is remembered per publication. Double arrows switch stories. |
 | Web links | Tap the article title ↗ or an underlined link for [reading and browser options](#opening-links). Hold a NewsBlur article to save it. |
 | Instapaper article | Tap the star to favourite, the box to archive immediately, or the bin to delete after confirmation. Archive and Delete return you to the collection. |
-| Any article | Tap the left or right side or swipe to turn pages. Tap **Aa** for typeface, size, six bold levels and line spacing. The back arrow returns to headlines. |
+| Any article | Tap the left or right side or swipe to turn pages. Tap **Aa** for lighting, dark mode, typeface, size, six bold levels and line spacing. The back arrow returns to headlines. |
 | Top-left menu | Resume a recent article, manage offline reading, return to KOReader or exit to Kindle. |
+
+In **Aa**, tap or drag a brightness or warmth bar, or use **−** and **+** for single steps. The available controls and levels depend on the device. **Dark mode** uses KOReader’s night setting and also applies to the lists and menus. Changing these display settings keeps the article on the same page. The desktop preview simulates the lighting.
 
 Lists show the publication, headline and estimated reading time at 220 words per minute. The estimate uses the service’s word count or the available article text. A short feed excerpt can underestimate the full article. Instapaper articles without counts get estimates once opened. Archiving and deleting update the cached list in place.
 

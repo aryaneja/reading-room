@@ -1,6 +1,32 @@
 local Device=require("device")
 local DeviceDefaults={}
 
+-- Use the same levels, conversion and resume state as KOReader's frontlight
+-- panel. Warmth has a native device scale and a separate 0–100 API scale.
+function DeviceDefaults.lights()
+    local rows={}
+    if not (Device.hasFrontlight and Device:hasFrontlight()) then return rows end
+    local power=Device:getPowerDevice()
+    if not power then return rows end
+    rows[1]={title="Brightness",min=power.fl_min,max=power.fl_max,
+        value=power:frontlightIntensity(),set=function(level)
+            if level==power.fl_min then
+                power:turnOffFrontlight()
+            else
+                power:setIntensity(level)
+            end
+            power:updateResumeFrontlightState()
+        end}
+    local warmth=Device.hasNaturalLight and Device:hasNaturalLight() and power:frontlightWarmth()
+    if type(warmth)=="number" then
+        rows[2]={title="Warmth",min=power.fl_warmth_min,max=power.fl_warmth_max,
+            value=power:toNativeWarmth(warmth),set=function(level)
+                power:setWarmth(power:fromNativeWarmth(level))
+            end}
+    end
+    return rows
+end
+
 function DeviceDefaults.openBrowser(reader,link)
     if not link:match("^https?://") or link:find("%c") then return false end
     if Device.canOpenLink and Device:canOpenLink() then
