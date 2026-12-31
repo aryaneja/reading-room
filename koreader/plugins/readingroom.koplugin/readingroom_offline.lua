@@ -36,6 +36,17 @@ local function load(owner,service)
     return store.read(file),file
 end
 
+function Offline.linked(owner,id,url)
+    local _,accountId=account(owner,"newsblur")
+    if not accountId then return end
+    local file=store.location("newsblur",accountId)..".links"
+    local body=store.body(file,{id=id})
+    if not body then return end
+    local original,title,link,html=body:match("^([^\n]*)\n([^\n]*)\n([^\n]*)\n(.+)$")
+    if original~=url or not html then return end
+    return {story_title=title,story_permalink=link,story_content=html}
+end
+
 function Offline.instapaperBody(owner,bookmark)
     local _,id=account(owner,"instapaper")
     if not id then return end
@@ -172,6 +183,8 @@ local function start(owner,service,auto,force)
         if not auto then notice(reason or ticket.count.." saved for offline reading.") end
     end
     local skipped=0
+    local tree=news and client._roomState and client._roomState.roots
+    if tree and client._roomState.downloads then tree=nil end
     local function checkpoint(complete)
         local stories={}
         local function append(key)
@@ -184,12 +197,21 @@ local function start(owner,service,auto,force)
                 if not seen[previous.id] then append(previous.id) end
             end
         end
-        if not store.write(file,{updated=complete and started or nil,stories=stories}) then
+        if not store.write(file,{updated=complete and started or nil,stories=stories,tree=tree or old.tree}) then
             stop("Can’t save downloads. Check free space.")
             return false
         end
         if complete then
             store.prune(file,stories)
+            if news then
+                local keep={}
+                for _,item in ipairs(stories) do
+                    if G_reader_settings:readSetting("readingroom_linked_download_"..(item.feed or "")) then
+                        keep[#keep+1]=item
+                    end
+                end
+                store.prune(file..".links",keep)
+            end
             if cache then job(function()Cache.trim(cache);return true end,function()end) end
         end
         return true
@@ -205,7 +227,7 @@ local function start(owner,service,auto,force)
         end)
     end
     local function pictures(items,index,done)
-        if not cache or not items[index] then return done() end
+        if not items[index] then return done() end
         local last=math.min(index+2,#items)
         if not active() then return end
         if Network.isConnected and not Network:isConnected() then return stop("Offline. Reconnect to finish.") end
@@ -215,7 +237,20 @@ local function start(owner,service,auto,force)
                 local item=existing[b.key]
                 if item then
                     local metadata=b._roomImages or (b.image and {original={b.image}})
-                    pcall(Cache.warm,cache,store.body(file,item),item.story_permalink,metadata)
+                    if cache then pcall(Cache.warm,cache,store.body(file,item),item.story_permalink,metadata) end
+                    local link=item.story_permalink
+                    if b.getLinked and link and not Offline.linked(owner,item.id,link) then
+                        local target=require("readingroom_images").remote(link)
+                        if target then
+                            local success,page=require("readingroom_links").fetch(target)
+                            if success then
+                                local text=table.concat({link,page.story_title:gsub("%s+"," "),page.story_permalink,page.story_content},"\n")
+                                if store.save(file..".links",item.id,text) and cache then
+                                    pcall(Cache.warm,cache,page.story_content,page.story_permalink)
+                                end
+                            end
+                        end
+                    end
                 end
             end
             return true
@@ -236,7 +271,8 @@ local function start(owner,service,auto,force)
                 ordered[#ordered+1]=key
                 added=added+1
                 b.key=key
-                photos[#photos+1]=b
+                b.getLinked=news and G_reader_settings:readSetting("readingroom_linked_download_"..tostring(b.story_feed_id or b.feed_id or ""))
+                if cache or b.getLinked then photos[#photos+1]=b end
                 local cached=existing[key]
                 if cached and not news then bookmarkMetadata(cached,b) end
                 if news then
@@ -402,7 +438,7 @@ function Offline.menu(owner)
                     if id then
                         local file=store.location(service,id)
                         store.remove(file)
-                        if service=="newsblur" then store.remove(file..".positions") end
+                        if service=="newsblur" then store.remove(file..".positions");store.remove(file..".links") end
                         pcall(require("readingroom_cache").clear,service,id)
                     end
                 end

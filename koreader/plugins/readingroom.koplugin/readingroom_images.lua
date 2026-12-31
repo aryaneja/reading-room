@@ -11,6 +11,14 @@ function Images.fetchStories(client,id,options)
     local proxy=setmetatable({},{__index=client})
     local metadata={}
     function proxy:authorizedRequest(request)
+        if options.publishers and request.url:find("/reader/river_stories",1,true) then
+            for id in pairs(options.publishers) do
+                if id:match("^%d+$") then request.body=request.body.."&feeds="..id end
+            end
+        end
+        if options.oldest and request.body then
+            request.body=request.body:gsub("order=newest","order=oldest")
+        end
         local ok,data=client:authorizedRequest(request)
         if ok and type(data)=="table" and type(data.stories)=="table" then
             for _,entry in ipairs(data.stories) do

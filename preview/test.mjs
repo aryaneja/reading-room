@@ -1071,3 +1071,57 @@ dispatch(nil,"tap",450,1290)
 assert(top().buttons and #top().buttons>=3)
 `, 'immersive reading, layout, zoom, notes and resume')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{zoom:path=>assert(path.endsWith('rail.svg'))}})
 console.log('Passed immersive reading, layout, zoom, notes and resume')
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local ui,net=m["ui/uimanager"],m["ui/network/manager"]
+local function top()return ui:getTopmostVisibleWidget()end
+local news=top()
+local owner=news.owner
+local offline=require("readingroom_offline")
+local folder=news.state.roots[1]
+local publisher=news.state.feeds["1"]
+news:sourceMenu(folder)
+dispatch(nil,"choose",1)
+assert(news.state.id==folder.id and #news.state.stories==10)
+local seen={}
+for _,story in ipairs(news.state.stories) do
+    assert(folder.publishers[story.story_feed_id])
+    seen[story.story_feed_id]=true
+end
+assert(seen["1"] and seen["2"])
+news:sourceMenu(publisher)
+dispatch(nil,"choose",1)
+assert(news.rows[2].pin and news.rows[2].node==publisher)
+news:sourceMenu(publisher)
+dispatch(nil,"choose",3)
+news:sourceMenu(publisher)
+dispatch(nil,"choose",4)
+news:select(publisher)
+offline.auto(owner,true)
+local story=news.state.stories[1]
+assert(offline.linked(owner,story.story_hash,story.permalink))
+net.isConnected=function()return false end
+m["socket.http"].request=function()error("Offline link should use local text")end
+local view=owner:openSection("newsblur",nil,news)
+local group=view.state.feeds[folder.id]
+assert(group and group.publishers["1"])
+view:loadFeed(group.id,"unread")
+view:article(1)
+local reader=top()
+assert(reader.linkBlog)
+require("readingroom_links").menu(reader,reader.link)
+assert(top().browser.parent==reader and top().story.story_title=="Night trains")
+top():close()
+assert(top()==reader)
+local mock={}
+function mock:authorizedRequest(req)
+    assert(req.body:find("feeds=12",1,true) and req.body:find("order=oldest",1,true))
+    return true,{stories={}}
+end
+function mock:fetchStories()return self:authorizedRequest({url="/reader/river_stories",body="order=newest"})end
+assert(require("readingroom_images").fetchStories(mock,"",{publishers={["12"]=true},oldest=true}))
+`, 'folder streams, pinning, publisher settings and downloaded linked articles')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{}})
+console.log('Passed folder streams, pinning, publisher settings and downloaded linked articles')

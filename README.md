@@ -63,6 +63,12 @@ Reading Room replaces recognized YouTube players with a linked thumbnail and cap
 
 For HTML audio and video, tap the source link to open it in a browser or show a QR code on Kindle. The reader loads available poster images. Direct YouTube bookmarks in Instapaper also show a video link when Instapaper returns no article text. Playback depends on the browser or phone, and the media file is never downloaded for offline reading.
 
+### Publishers and folders
+
+Hold a folder to read all its publishers together, including subfolders. A tap still expands or collapses it. Hold a publisher to pin it above the folders, change the sort direction, set full text, or mark the entire publisher read with confirmation. Folder reading uses NewsBlur’s combined feed and its account limits. Offline lists contain downloaded items only.
+
+For a link blog, hold its name and choose **Treat as link blog**. The title and a link after the commentary open the destination directly in the reader. Back returns to the commentary. Hold the article to see other link options. **Download linked pages** is a separate opt-in per publisher. It contacts each unread post’s destination during sync and stores readable HTML on the Kindle. Paywalls and pages that need JavaScript may prevent extraction.
+
 ### Opening links
 
 Tap a **headline marked ↗** inside an article to open the destination supplied by the feed. For link blogs this can be another site. Underlined links in the article have the same options.

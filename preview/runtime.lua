@@ -169,7 +169,7 @@ mod.readingroom_store={
     discard=function(key,id)if bodies[key] then bodies[key][id]=nil end end,
     prune=function(key,items)
         local keep={}
-        for _,item in ipairs(items) do keep[item.id]=bodies[key][item.id] end
+        for _,item in ipairs(items) do keep[item.id]=bodies[key] and bodies[key][item.id] end
         bodies[key]=keep
     end,
 }

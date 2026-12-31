@@ -84,13 +84,61 @@ local function downloaded(owner)
         end
     end
     if #s.stories==0 then return end
+    if snapshot.tree then
+        local assigned={}
+        local function rebuild(nodes)
+            local rows={}
+            for _,node in ipairs(nodes) do
+                if node.folder then
+                    local children=rebuild(node.children)
+                    if #children>0 then rows[#rows+1]={title=node.title,folder=node.folder,children=children} end
+                elseif s.feeds[node.id] then
+                    assigned[node.id]=true
+                    rows[#rows+1]=s.feeds[node.id]
+                end
+            end
+            return rows
+        end
+        local rows=rebuild(snapshot.tree)
+        for _,node in ipairs(s.roots) do if not assigned[node.id] then rows[#rows+1]=node end end
+        s.roots=rows
+    end
     s.downloads=s.stories
     return s
 end
 
+-- Keep folder identities distinct even when the same name occurs twice.
+local function folders(s)
+    local function visit(nodes)
+        local ids={}
+        for _,node in ipairs(nodes) do
+            if node.folder then
+                node.id="folder:"..node.folder
+                node.publishers=visit(node.children)
+                node.count=0
+                for id in pairs(node.publishers) do
+                    node.count=node.count+s.feeds[id].count
+                    ids[id]=true
+                end
+                s.feeds[node.id]=node
+            else ids[node.id]=true end
+        end
+        return ids
+    end
+    visit(s.roots)
+end
+
 function Browser:visibleSources()
     local s = self.state
+    folders(s)
     local rows = { {node=s.feeds[aggregate],depth=0} }
+    local pinned={}
+    for id,node in pairs(s.feeds) do
+        if id:match("^%d+$") and G_reader_settings:readSetting("readingroom_pin_"..id)
+            and (not self.unreadSources or node.count>0) then pinned[#pinned+1]=node end
+    end
+    table.sort(pinned,function(a,b)return a.title<b.title end)
+    for _,node in ipairs(pinned) do rows[#rows+1]={node=node,depth=0,pin=true} end
     -- Count descendants even in folded folders. Filtering must not change
     -- which folders are expanded when the full list returns.
     local function append(nodes,depth,visible)
@@ -265,9 +313,13 @@ function Browser:loadFeed(id,filter)
     if s.downloads then
         s.stories,s.id,s.filter,s.rightPage={},id,filter,1
         for _,story in ipairs(s.downloads) do
-            if (id==aggregate or story.story_feed_id==id) and (filter=="all" or story._roomUnread) then
+            local group=s.feeds[id].publishers
+            if (id==aggregate or story.story_feed_id==id or (group and group[story.story_feed_id])) and (filter=="all" or story._roomUnread) then
                 table.insert(s.stories,story)
             end
+        end
+        if G_reader_settings:readSetting("readingroom_oldest_"..id) then
+            table.sort(s.stories,function(a,b)return (a.timestamp or 0)<(b.timestamp or 0)end)
         end
         return self:invalidate()
     end
@@ -295,6 +347,9 @@ end
 function Browser:fetchBatch(advance,reader)
     local s=self.state
     local id,filter,page=s.id,s.filter,s.apiPage+1
+    local publishers=s.feeds[id] and s.feeds[id].publishers
+    local oldest=G_reader_settings:readSetting("readingroom_oldest_"..id)
+    if publishers then id=aggregate end
     if id==aggregate and filter=="all" then id="__newsblur_all_feeds__" end
     -- The server removes read stories from its unread results. Find the
     -- page containing the first unseen item, including a partial batch.
@@ -315,7 +370,7 @@ function Browser:fetchBatch(advance,reader)
         if not current() then return end
         self.busy=true
         runJob(function()
-            return Images.fetchStories(self.client,id,{read_filter=filter,page=page})
+            return Images.fetchStories(self.client,id,{read_filter=filter,page=page,publishers=publishers,oldest=oldest})
         end,function(ok,result)
             self.busy=nil
             local nextJob=self.queued
@@ -388,9 +443,64 @@ function Browser:fetchBatch(advance,reader)
     end)
 end
 
+function Browser:sourceMenu(node)
+    local id=node.id
+    local rows={}
+    local function option(key,on,off,after)
+        key="readingroom_"..key.."_"..id
+        local enabled=G_reader_settings:readSetting(key)==true
+        rows[#rows+1]={enabled and on or off,function()
+            G_reader_settings:saveSetting(key,not enabled)
+            if after then after() end
+        end}
+    end
+    if node.folder then
+        rows[#rows+1]={"Read folder",function()self:loadFeed(id,node.count>0 and "unread" or "all")end}
+    elseif id~=aggregate then
+        option("pin","Unpin publisher","Pin publisher",function()
+            self:visibleSources()
+            self.state.leftPage=1
+            self:invalidate()
+        end)
+        option("full_text","Use feed text","Prefer full text")
+        option("link_blog","Use ordinary headlines","Treat as link blog")
+        option("linked_download","Stop saving linked pages","Download linked pages",function()
+            self.owner:scheduleDownloads(true)
+        end)
+    end
+    option("oldest","Newest first","Oldest first",function()
+        local s=self.state
+        s.cache={}
+        local filter=s.id==id and s.filter or (node.count>0 and "unread" or "all")
+        if s.downloads then
+            s.filter=nil
+        else
+            s.apiPage=0
+            self.pending=nil
+        end
+        self:loadFeed(id,filter)
+    end)
+    if id~=aggregate and not node.folder then
+        rows[#rows+1]={"Mark publisher as read…",function()
+            self.owner:choices("Mark all of "..node.title.." as read?",{{"Cancel"},{"Mark all as read",function()
+                if Queue.offline() or #Queue.pending(self.owner,"newsblur")>0 then return notify("Connect and sync first.") end
+                runJob(function()
+                    local ok,data=self.client:markFeedAsRead(id)
+                    return ok and not (type(data)=="table" and tonumber(data.code)==-1)
+                end,function(ok)
+                    if not ok then return notify("Couldn’t mark publisher as read.") end
+                    self.client._roomState=nil
+                    if UI:isWidgetShown(self) then self:refresh();self.owner:scheduleDownloads(true) end
+                end)
+            end}})
+        end}
+    end
+    self.owner:choices(node.title,rows)
+end
+
 function Browser:select(node, filter)
     local s = self.state
-    if node.folder then
+    if node.folder and not filter then
         s.collapsed[node.folder] = not s.collapsed[node.folder]
         self:visibleSources()
         self:invalidate()
@@ -571,7 +681,7 @@ function Browser:draw(bb)
         local cy=top+leftH/2
         local indent=19+math.min(2,item.depth)*12
         if node.folder then
-            rect(0,top,col,leftH,BB.COLOR_GRAY_E)
+            rect(0,top,col,leftH,s.id==node.id and light or BB.COLOR_GRAY_E)
             rect(indent,cy-1,21,3,black)
             if s.collapsed[node.folder] then rect(indent+9,cy-10,3,21,black) end
             text(node.title,"tfont",21,indent+32,cy,col-indent-52,nil,black,true)
@@ -581,11 +691,14 @@ function Browser:draw(bb)
             local count=node.count>999 and "999+" or tostring(node.count)
             local badge=node.count>0 and #count*15+26 or 5
             local title=node.id==aggregate and s.id==aggregate and s.filter=="all" and "All stories" or node.title
+            if item.pin then title="★ "..title end
             text(title,selected and "tfont" or "cfont",22,indent,cy,col-indent-badge-10,nil,selected and white or black,true)
             if node.count>0 then text(count,"tfont",19,col-14,cy,badge-10,"right",selected and white or gray) end
             if not selected then rect(0,top+leftH-1,col,1,light) end
         end
-        self:hit(0,top,col,leftH,function() self:select(node) end)
+        self:hit(0,top,col,leftH,function(held)
+            if held then self:sourceMenu(node) else self:select(node) end
+        end,true)
     end
 
     if #s.stories==0 then
@@ -626,8 +739,11 @@ function Browser:refreshSaved()
         local ok,tree=self.client:buildTree(true)
         if not ok then return false end
         local roots,feeds=indexTree(tree)
-        local target=id==aggregate and filter=="all" and "__newsblur_all_feeds__" or id
-        local success,result=Images.fetchStories(self.client,target,{page=1,read_filter=filter})
+        folders({roots=roots,feeds=feeds})
+        if not feeds[id] then return false end
+        local publishers=feeds[id].publishers
+        local target=(publishers or id==aggregate) and (filter=="all" and "__newsblur_all_feeds__" or aggregate) or id
+        local success,result=Images.fetchStories(self.client,target,{page=1,read_filter=filter,publishers=publishers,oldest=G_reader_settings:readSetting("readingroom_oldest_"..id)})
         if not success or not result then return false end
         return true,{roots=roots,feeds=feeds,result=result}
     end,function(ok,data)

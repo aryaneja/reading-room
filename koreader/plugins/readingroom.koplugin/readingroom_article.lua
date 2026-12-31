@@ -59,6 +59,7 @@ th p,td p { margin:0; }
 ul,ol { margin:.5em 0 .8em 1.3em; padding:0; }
 li { margin-bottom:.34em; }
 ol.numbered { list-style-type:none; }
+.destination { font:bold .85em sans-serif; border-top:1px solid #999; padding-top:.65em; }
 .image-alt { font:italic .86em sans-serif; color:#444; }
 ]]
 local function notice(s) UI:show(Info:new{text=s,timeout=3}) end
@@ -103,6 +104,7 @@ function Reader:init()
         local hash=tostring(self.story.story_hash or self.story.hash or "")
         local feed=self.story.story_feed_id or self.story.feed_id or hash:match("^(%d+):") or self.browser.state.id
         if feed and tostring(feed):match("^%d+$") then
+            self.linkBlog=G_reader_settings:readSetting("readingroom_link_blog_"..feed)
             self.modeKey="readingroom_full_text_"..tostring(feed)
             self.preferFull=G_reader_settings:readSetting(self.modeKey)==true
         end
@@ -137,6 +139,10 @@ function Reader:layout(mode,font)
     local body=Tables.render(Images.render(part,self.files),(self.dimen.w-2*margin)/round(font*self.scale))
     body=Tools.decorate(part,body)
     require("readingroom_ui").minutes(story,mode=="full" and story._roomFull or story.story_content)
+    if self.linkBlog and self.link then
+        local domain=self.link:match("^https?://([^/]+)") or self.link
+        body=body..'<p class="destination"><a href="'..self.link:gsub("&","&amp;")..'">Linked article · '..escape(domain)..' ↗</a></p>'
+    end
     local pictures=part.loaded>0
     if not body:gsub("<[^>]*>",""):find("%S") and not pictures then
         if mode=="full" and part.count==0 then return false end

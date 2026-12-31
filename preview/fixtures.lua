@@ -76,8 +76,10 @@ function client:fetchStories(feed,opts)
     for i=1,limit do
         local source=id or (i-1)%20+1
         local n=id and i or math.ceil(i/20)
+        if opts.oldest then n=#subjects-n+1 end
         local hash=key(source,n)
-        local include=opts.read_filter=="all" or not self.read[hash]
+        local include=(not opts.publishers or opts.publishers[tostring(source)]) and
+            (opts.read_filter=="all" or not self.read[hash])
         if include and skipped>0 then
             skipped=skipped-1
         elseif include and #list==10 then
@@ -99,6 +101,10 @@ end
 function client:authorizedRequest(opts)
     local hash=opts.url:match("story_hash=(.+)$")
     return true,{original_text=self.originals[hash]}
+end
+function client:markFeedAsRead(id)
+    for i=1,#subjects do self.read[key(id,i)]=true end
+    return true,{}
 end
 function client:markStoryAsUnread(_,story)
     self.read[story.story_hash]=false

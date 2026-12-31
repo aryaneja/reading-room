@@ -56,6 +56,7 @@ local function fetch(link)
     return false
 end
 
+Links.fetch=fetch
 function Links.menu(reader,target,current)
     local link=Images.remote(target,reader.link)
     if not link then return notice("This link can’t be opened.") end
@@ -101,17 +102,24 @@ function Links.menu(reader,target,current)
             end})
         end
     elseif not current and (reader.depth or 0)<5 then
-        table.insert(rows,{"Read here",function()
-            request(function()return fetch(link)end,function(ok,story)
+        local function read()
+            local function show(ok,story)
                 if reader.closed then return end
                 if not ok or not story then return notice("No readable page. Try saving to Instapaper.") end
-                local child={owner=owner,section="link",parent=reader,depth=(reader.depth or 0)+1}
+                local child={owner=owner,section="link",service=reader.browser.service or reader.browser.section,parent=reader,depth=(reader.depth or 0)+1}
                 local domain=story.story_permalink:match("^https?://([^/]+)")
                 if not require("readingroom_article").open(child,story,domain,View.painter,1) then
                     notice("Couldn’t display the linked page.")
                 end
-            end)
-        end})
+            end
+            if reader.story and reader.story.story_hash and link==reader.link then
+                local ok,story=pcall(require("readingroom_offline").linked,owner,reader.story.story_hash,link)
+                if ok and story then return show(true,story) end
+            end
+            request(function()return fetch(link)end,show)
+        end
+        if reader.linkBlog and link==reader.link then return read() end
+        table.insert(rows,{"Read here",read})
     end
     local function save()
         if not plugin or not plugin:isLoggedIn() or not plugin.apiAddBookmark then
