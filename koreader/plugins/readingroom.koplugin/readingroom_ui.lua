@@ -178,14 +178,19 @@ function View:headline(text,rect,row,index,source,title,story,unread)
     local height=self.body/self.pageSize
     local top=self.start+(row-1)*height
     local stamp=View.minutes(story)
+    if story.bookmark and (story._roomPosition or 0)>0 then
+        local percent=math.min(100,math.floor(100*story._roomPosition+.5)).."%"
+        stamp=stamp~="" and (percent.." · "..stamp) or percent
+    end
+    local meta=story.bookmark and 172 or 110
     local y=top+height*.20
     if story.download then
         rect(x,y+5,12,2,gray)
         rect(x+5,y-8,2,10,gray)
         rect(x+3,y-2,6,3,gray)
     elseif unread then rect(x,y-5,10,10,black) end
-    text(source,"cfont",20,x+((unread or story.download) and 19 or 0),y,area-131,nil,gray)
-    if stamp~="" then text(stamp,"cfont",19,self.w-24,y,110,"right",gray) end
+    text(source,"cfont",20,x+((unread or story.download) and 19 or 0),y,area-meta-21,nil,gray)
+    if stamp~="" then text(stamp,"cfont",19,self.w-24,y,meta,"right",gray) end
     local read=unread==false
     text(title,read and "NotoSans-Regular.ttf" or "NotoSans-Bold.ttf",
         24,x,top+height*.62,area,nil,read and gray or black,true)

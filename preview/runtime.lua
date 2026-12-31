@@ -75,6 +75,9 @@ function bb:paintBorder(...) host:border(...) end
 
 local stack={}
 local UI={setDirty=noop,forceRePaint=noop,nextTick=immediate}
+function UI:readingRoomSearch(done)
+    if host.search then done(host:search()) end
+end
 function UI:isWidgetShown(obj)
     for _,w in ipairs(stack) do if w==obj then return true end end
     return false

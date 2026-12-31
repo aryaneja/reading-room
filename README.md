@@ -63,6 +63,10 @@ Reading Room replaces recognized YouTube players with a linked thumbnail and cap
 
 For HTML audio and video, tap the source link to open it in a browser or show a QR code on Kindle. The reader loads available poster images. Direct YouTube bookmarks in Instapaper also show a video link when Instapaper returns no article text. Playback depends on the browser or phone, and the media file is never downloaded for offline reading.
 
+### Instapaper on this device
+
+Below the Instapaper folders, **Continue** shows partially read downloads. **5 min or less** selects articles with a known length of up to 1,100 words. **Search** looks in downloaded unread titles, authors, URLs and article text, even without Wi-Fi. **Sort unread** orders downloads by date, length or reading progress. **Shuffle** opens a random download. Tap **Unread** to return to the regular list. Refresh a local view to include new downloads. Archive and Starred remain separate online folders.
+
 ### Publishers and folders
 
 Hold a folder to read all its publishers together, including subfolders. A tap still expands or collapses it. Hold a publisher to pin it above the folders, change the sort direction, set full text, or mark the entire publisher read with confirmation. Folder reading uses NewsBlur’s combined feed and its account limits. Offline lists contain downloaded items only.
@@ -98,7 +102,7 @@ Reading Room asks KOReader to reconnect automatically when a request needs Wi-Fi
 
 ## Accounts and privacy
 
-The service plugins handle sign-in. Reading Room uses their existing sessions and syncs actions such as marking stories read, archiving articles and saving Instapaper progress. Opening an article can contact third-party image hosts. **Read here** and browsers contact the linked website. Reading preferences are stored in KOReader settings. The reader keeps recent articles in memory and uses temporary font files. With automatic downloads enabled, image files are cached locally by account. Opening a story can preload images for the next available article. Clear downloads to remove the cached images. Downloads store unencrypted text and URLs in account-specific `readingroom-*.json` files and `readingroom-*.json.articles/` folders under KOReader’s settings folder. Keep that folder private.
+The service plugins handle sign-in. Reading Room uses their existing sessions and syncs actions such as marking stories read, archiving articles and saving Instapaper progress. Opening an article can contact third-party image hosts. **Read here** and browsers contact the linked website. Reading preferences are stored in KOReader settings. The reader keeps recent articles in memory and uses temporary font files. With automatic downloads enabled, image files are cached locally by account. Opening a story can preload images for the next available article. Clear downloads to remove the cached images. Downloads, reading positions, linked pages and pending changes are stored unencrypted under KOReader’s settings folder in account-specific files beginning with `readingroom-`. Image files are under `cache/rssreader/rr-*`. Clearing downloads also removes cached pictures, linked pages and local NewsBlur positions. Pending changes are retained until synced. Keep that folder private.
 
 When reporting a problem, share the plugin versions and steps to reproduce it. Remove account details, tokens, device serial numbers and personal stories from screenshots and logs.
 

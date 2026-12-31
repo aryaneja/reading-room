@@ -1125,3 +1125,43 @@ function mock:fetchStories()return self:authorizedRequest({url="/reader/river_st
 assert(require("readingroom_images").fetchStories(mock,"",{publishers={["12"]=true},oldest=true}))
 `, 'folder streams, pinning, publisher settings and downloaded linked articles')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{}})
 console.log('Passed folder streams, pinning, publisher settings and downloaded linked articles')
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local ui,net=m["ui/uimanager"],m["ui/network/manager"]
+local function top()return ui:getTopmostVisibleWidget()end
+local news=top()
+local owner=news.owner
+local offline=require("readingroom_offline")
+offline.auto(owner,true)
+local saved=owner:openSection("instapaper","unread",news)
+function saved.plugin:apiGetArticleHtml()error("No extra parse for a download") end
+net.isConnected=function()return false end
+saved:library("resume")
+assert(#saved.state.stories==2)
+saved:library("progress")
+assert(saved.state.stories[1]._roomPosition==.68)
+saved:library("short")
+assert(#saved.state.stories==5 and saved.state.stories[5].bookmark.word_count<=1100)
+saved:library("sort")
+dispatch(nil,"choose",4)
+assert(saved.state.view=="longest" and saved.state.stories[1].bookmark.word_count>2000)
+saved:library("search","PILLOW")
+assert(saved.state.total==1 and saved.state.stories[1].bookmark.bookmark_id=="1")
+saved:article(1)
+assert(top().box)
+top():turn(1)
+top():close()
+saved:library("resume")
+assert(saved.state.total==3 and saved.state.stories[1]._roomPosition==.2)
+saved:library("search","[missing]")
+assert(saved.state.total==0)
+saved:library("shuffle")
+assert(top().box)
+top():close()
+saved:select("unread")
+assert(saved.state.id=="unread" and saved.state.total>5)
+`, 'Instapaper library, sort, progress, short reads, full-text search and shuffle')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5,...{}})
+console.log('Passed Instapaper library, sort, progress, short reads, full-text search and shuffle')

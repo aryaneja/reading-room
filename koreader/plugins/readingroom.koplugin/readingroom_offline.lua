@@ -21,7 +21,7 @@ local function account(owner,service)
         for _,a in ipairs(accounts:getAccounts()) do
             if a.type=="newsblur" then
                 local client=accounts:getNewsBlurClient(a)
-                if client and client.getCredentials then return client,client:getCredentials() end
+                if client and client.getCredentials then return client,(client:getCredentials()) end
             end
         end
     end
@@ -103,7 +103,7 @@ local function list(client,news,cursor)
     return true,{items=items,next=more and offset}
 end
 
-local function article(client,news,b)
+local function article(client,news,b,includeImages)
     local body=b.story_content or b.content
     local full=false
     if news then
@@ -125,17 +125,17 @@ local function article(client,news,b)
     end
     if type(body)~="string" then return end
     local link=b.story_permalink or b.permalink or b.url
-    if not require("readingroom_images").hasContent(body,link,true) then return end
-    local item={id=b.key,_roomImages=b._roomImages or (b.image and {original={b.image}}),word_count=tonumber(b.word_count),feed=news and tostring(b.story_feed_id or b.feed_id or "") or nil,story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
+    if not require("readingroom_images").hasContent(body,link,not includeImages) then return end
+    local item={id=b.key,_roomImages=b._roomImages or (b.image and {original={b.image}}),
+        word_count=tonumber(b.word_count),feed=news and tostring(b.story_feed_id or b.feed_id or "") or nil,
+        story_title=b.story_title or b.title or link or "Untitled",story_permalink=link,
         story_content=body,full=full,author=type(b.author)=="string" and b.author or nil,
         timestamp=tonumber(b.timestamp or b.pubtime or b.time),source=b.feed_title or
             (link and link:match("^https?://([^/]+)")) or (news and "NewsBlur" or "Instapaper")}
-    if not news then
-        bookmarkMetadata(item,b)
-        if not item.word_count then
-            View.minutes(item,body)
-            item.word_count,item._words,item._countBytes=item._words,nil,nil
-        end
+    if not news then bookmarkMetadata(item,b) end
+    if not item.word_count or item.word_count<=0 then
+        View.minutes(item,body)
+        item.word_count,item._words,item._countBytes=item._words,nil,nil
     end
     return item
 end
@@ -313,7 +313,7 @@ local function start(owner,service,auto,force)
             run(function()
                 local items={}
                 for i=index,last do
-                    local ok,item=pcall(article,api,news,todo[i])
+                    local ok,item=pcall(article,api,news,todo[i],cache~=nil)
                     if ok and item then items[#items+1]=item end
                 end
                 return true,items
@@ -385,7 +385,6 @@ end
 
 function Offline.menu(owner)
     local rows={}
-    local saved=false
     local automatic=G_reader_settings:readSetting(setting)~=false
     rows[#rows+1]={automatic and "Automatic downloads · On" or "Automatic downloads · Off",function()
         G_reader_settings:saveSetting(setting,not automatic)
@@ -399,7 +398,6 @@ function Offline.menu(owner)
     for _,service in ipairs({"newsblur","instapaper"}) do
         local snapshot=load(owner,service)
         if snapshot and #snapshot.stories>0 then
-            saved=true
             rows[#rows+1]={names[service].." · "..#snapshot.stories.." saved",function() Offline.list(owner,service,1) end}
         end
         local busy=owner.downloads and owner.downloads[service]
@@ -429,22 +427,23 @@ function Offline.menu(owner)
         owner:choices("Keep images up to",sizes)
     end}
     if owner.ui.rssreader then rows[#rows+1]={"RSS Reader downloads",function()owner.ui.rssreader:onRSSReaderOffline()end} end
-    if saved or not automatic then
-        rows[#rows+1]={"Clear downloads…",function()
-            owner:choices("Remove Reading Room copies from this device?",{{"Cancel"},{"Remove",function()
-                for service in pairs(names) do
-                    if owner.downloads then owner.downloads[service]=nil end
-                    local _,id=account(owner,service)
-                    if id then
-                        local file=store.location(service,id)
-                        store.remove(file)
-                        if service=="newsblur" then store.remove(file..".positions");store.remove(file..".links") end
-                        pcall(require("readingroom_cache").clear,service,id)
+    rows[#rows+1]={"Clear downloads…",function()
+        owner:choices("Remove Reading Room copies from this device?",{{"Cancel"},{"Remove",function()
+            for service in pairs(names) do
+                if owner.downloads then owner.downloads[service]=nil end
+                local _,id=account(owner,service)
+                if id then
+                    local file=store.location(service,id)
+                    store.remove(file)
+                    if service=="newsblur" then
+                        store.remove(file..".positions")
+                        store.remove(file..".links")
                     end
+                    pcall(require("readingroom_cache").clear,service,id)
                 end
-            end}})
-        end}
-    end
+            end
+        end}})
+    end}
     owner:choices("Offline reading",rows)
 end
 return Offline

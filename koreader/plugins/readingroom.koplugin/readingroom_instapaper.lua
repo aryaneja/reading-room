@@ -2,6 +2,7 @@
 local View=require("readingroom_ui")
 local job=require("readingroom_job")
 local UI=require("ui/uimanager")
+local Library=require("readingroom_library")
 local Queue=require("readingroom_queue")
 local Network=require("ui/network/manager")
 local Offline=require("readingroom_offline")
@@ -146,12 +147,30 @@ function Browser:showDownloads()
     return true
 end
 
+function Browser:library(key,query)
+    if not current(self.plugin,self.cache) then return end
+    Library.open(self,key,query,function(state,items)
+        if not current(self.plugin,self.cache) then return end
+        for i,item in ipairs(items) do
+            local story=storyFor({bookmark_id=item.id,url=item.story_permalink,title=item.story_title,
+                author=item.author,time=item.timestamp,progress=item.progress,progress_timestamp=item.progress_timestamp,
+                starred=item.starred,word_count=item.word_count},{})
+            story.download,story._roomImages=item,item._roomImages
+            state.stories[i],state.seen[item.id]=story,true
+        end
+        state.total,state.offset=#items,#items
+        put(self.cache.lists,state.id,state,6)
+        self:invalidate()
+        if key=="shuffle" and #items>0 then self:article(1) end
+    end)
+end
+
 function Browser:onNetworkDisconnected()
     if self.state and not self.state.downloaded and UI:getTopmostVisibleWidget()==self then self:showDownloads() end
 end
 
 function Browser:onNetworkConnected()
-    if #Queue.pending(self.owner,"instapaper")==0 and self.state and self.state.downloaded and not self.loading and UI:isWidgetShown(self) then
+    if #Queue.pending(self.owner,"instapaper")==0 and self.state and self.state.id=="unread" and self.state.downloaded and not self.loading and UI:isWidgetShown(self) then
         self:fetch(false)
     end
 end
@@ -235,6 +254,10 @@ function Browser:select(id)
     state.used=os.time()
     state.rightPage=math.min(state.rightPage,math.max(1,math.ceil(#state.stories/self.pageSize)))
     self:invalidate()
+    if id=="library" then
+        if not state.view then return self:select("unread") end
+        return
+    end
     if id=="unread" and Queue.offline() and (state.downloaded or self:showDownloads()) then return end
     if not state.updated or state.used-state.updated>=600 then
         if id=="unread" and (state.downloaded or (#state.stories==0 and self:showDownloads()))
@@ -244,6 +267,7 @@ function Browser:select(id)
 end
 
 function Browser:refresh()
+    if self.state.view then return self:library(self.state.view,self.state.query) end
     if self.loading then return end
     self.cache.folderTime=nil
     self.cache.bodies={}
@@ -336,6 +360,7 @@ function Browser:star(story,reader)
     local bookmark=story.bookmark
     if tonumber(bookmark.starred)==1 then return end
     local function finish()
+        bookmark.starred="1"
         for _,list in pairs(self.cache.lists) do
             for _,other in ipairs(list.stories) do
                 if tostring(other.bookmark.bookmark_id)==tostring(bookmark.bookmark_id) then other.bookmark.starred="1" end
@@ -361,8 +386,10 @@ function Browser:saveProgress(story)
             if tostring(other.bookmark.bookmark_id)==tostring(id) then other._roomPosition=story._roomPosition end
         end
     end
+    self.cache.positions=self.cache.positions or {}
+    self.cache.positions[tostring(id)]={progress=story._roomPosition,progress_timestamp=os.time()}
     self.plugin:queueReadingProgress(id,story._roomPosition,os.time())
-    self.plugin:backgroundSync({silent=true})
+    if not Queue.offline() then self.plugin:backgroundSync({silent=true}) end
 end
 
 function Browser:adjacent(reader,step)
@@ -375,6 +402,10 @@ end
 function Browser:article(i,held,previous)
     local story=self.state.stories[i]
     if self.loading and self.loading.cancelOnClose and self.loading.cancelOnClose.closed then
+        self.loading,self.status=nil,nil
+    end
+    -- A cold-start refresh must not block a tap on downloaded text.
+    if story and story.download and self.loading and self.status=="Updating…" then
         self.loading,self.status=nil,nil
     end
     if not story or self.loading or not current(self.plugin,self.cache) then return end
@@ -418,31 +449,33 @@ function Browser:draw(bb)
     local w,col,s=self.w,self.split,self.state
     local rows={builtins[1],builtins[2],builtins[3]}
     if not self.cache.folders or #self.cache.folders>0 then
-        rows[4]={text="Folders"}
+        rows[4]={text="Folders",heading=true}
         for _,f in ipairs(self.cache.folders or {}) do table.insert(rows,f) end
         if not self.cache.folders then rows[5]={text=self.gettingFolders and "Loading…" or "Load folders"} end
     end
+    Library.rows(rows,s)
     self.pages=math.ceil(#rows/self.sourceSize)
     self.leftPage=math.min(self.pages,self.leftPage)
     rect(col,80,2,self.h-80,black)
     local rowH=self.body/self.sourceSize
     for i,node in ipairs(rows) do
-        local active=node.value==s.id
+        local active=node.selected or node.value==s.id
         local row=i-1-(self.leftPage-1)*self.sourceSize
         if row>=0 and row<self.sourceSize then
             local y=self.start+row*rowH
             if active then rect(0,y,col,rowH,black) end
-            if i==4 then
+            if node.heading then
                 text(node.text,"NotoSans-Bold.ttf",23,18,y+rowH/2,col-32)
                 rect(0,y+rowH-2,col,2,black)
             else
                 local count=active and s.total
                 text(node.text,active and "tfont" or "cfont",23,20,y+rowH/2,col-(count and 100 or 40),nil,
-                    active and white or node.value and black or gray,true)
+                    active and white or (node.value or node.localView) and black or gray,true)
                 if count then text(tostring(count),"tfont",19,col-16,y+rowH/2,70,"right",white) end
                 if not active then rect(0,y+rowH-1,col,1,light) end
                 self:hit(0,y,col,rowH,function()
-                    if node.value then self:select(node.value)
+                    if node.localView then self:library(node.localView)
+                    elseif node.value then self:select(node.value)
                     elseif not self.cache.folders then View.connected(function() self:folders() end) end
                 end)
             end
@@ -450,7 +483,7 @@ function Browser:draw(bb)
     end
     local x,area=col+22,w-col-46
     if #s.stories==0 then
-        text(self.status or (s.updated and "No articles here" or "Refresh to retry"),
+        text(self.status or s.empty or (s.updated and "No articles here" or "Refresh to retry"),
             "NotoSans-Regular.ttf",30,x+area/2,self.h/2,area,"center",gray)
     end
     for row=1,self.pageSize do
