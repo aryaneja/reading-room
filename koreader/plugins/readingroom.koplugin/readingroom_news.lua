@@ -17,6 +17,7 @@ local logger = require("logger")
 
 local Browser = Input:extend{ covers_fullscreen = true }
 local News = {}
+local sourceSetting = "readingroom_unread_publishers"
 local aggregate = "__newsblur_all_unread__"
 local black, white, gray, light = BB.COLOR_BLACK, BB.COLOR_WHITE, BB.COLOR_GRAY_4, BB.COLOR_GRAY_B
 local function round(n) return math.floor(n + 0.5) end
@@ -61,15 +62,27 @@ end
 function Browser:visibleSources()
     local s = self.state
     local rows = { {node=s.feeds[aggregate],depth=0} }
-    local function append(nodes, depth)
+    -- Count descendants even in folded folders. Filtering must not change
+    -- which folders are expanded when the full list returns.
+    local function append(nodes,depth,visible)
+        local found=false
         for _,node in ipairs(nodes) do
-            table.insert(rows,{node=node, depth=depth})
-            if node.folder and not s.collapsed[node.folder] then
-                append(node.children,depth+1)
+            if node.folder then
+                local i=#rows+1
+                if visible then rows[i]={node=node,depth=depth} end
+                if append(node.children,depth+1,visible and not s.collapsed[node.folder]) then
+                    found=true
+                elseif visible then
+                    rows[i]=nil
+                end
+            elseif not self.unreadSources or node.count>0 then
+                found=true
+                if visible then rows[#rows+1]={node=node,depth=depth} end
             end
         end
+        return found
     end
-    append(s.roots,0)
+    append(s.roots,0,true)
     self.rows = rows
     self.sourcePages = math.max(1,math.ceil(#rows/self.sourceSize))
     s.leftPage = math.min(s.leftPage,self.sourcePages)
@@ -104,6 +117,7 @@ function Browser:init()
     self.body = self.h-220
     self.sourceSize = math.max(4,math.floor(self.body/64))
     self.pageSize = math.max(3,math.floor(self.body/122))
+    self.unreadSources = G_reader_settings:readSetting(sourceSetting)~=false
     self.hits = {}
     self.wraps = {}
     self.builder = Builder:new{ accounts=self.rss.accounts, reader=self.rss }
@@ -127,16 +141,19 @@ function Browser:readChanged(story)
     if story._roomUnread == unread then return end
     story._roomUnread = unread
     local key = utils.storyUniqueKey(story)
-    local function update(stories)
-        for _,item in ipairs(stories) do
-            if item~=story and key and utils.storyUniqueKey(item)==key then
-                utils.setStoryReadState(item,not unread)
-                item._roomUnread = unread
+    local function update(list)
+        for _,item in ipairs(list.stories) do
+            if item==story or (key and utils.storyUniqueKey(item)==key) then
+                list.adjustPage=true
+                if item~=story then
+                    utils.setStoryReadState(item,not unread)
+                    item._roomUnread=unread
+                end
             end
         end
     end
-    update(s.stories)
-    for _,entry in ipairs(s.cache) do update(entry.stories) end
+    update(s)
+    for _,entry in ipairs(s.cache) do update(entry) end
     local delta = unread and 1 or -1
     local id = tostring(story.story_feed_id or story.feed_id or s.id)
     local function change(feed)
@@ -144,6 +161,8 @@ function Browser:readChanged(story)
     end
     if id ~= aggregate then change(s.feeds[id]) end
     change(s.feeds[aggregate])
+    local changed=s.feeds[id]
+    if self.unreadSources and changed and changed.count<=1 then self:visibleSources() end
     self:invalidate()
 end
 
@@ -174,11 +193,12 @@ function Browser:refresh()
             local roots, feeds, order = indexTree(tree)
             local old = self.state
             local first = old and feeds[old.id]
-            if not first then
+            if not first or (self.unreadSources and first.count==0 and first.id~=aggregate) then
+                first=nil
                 for _,feed in ipairs(order) do
                     if feed.count > 0 then first=feed; break end
                 end
-                first = first or order[1]
+                first = first or (self.unreadSources and order[1] and feeds[aggregate]) or order[1]
             end
             local s = {cache={},updated=os.time(),roots=roots, feeds=feeds, stories={}, leftPage=1, rightPage=1,
                 collapsed=old and old.collapsed or {}, id=first and first.id}
@@ -187,7 +207,7 @@ function Browser:refresh()
             self.wraps={}
             self:revealSelection()
             if first then
-                local filter = first.count > 0 and "unread" or "all"
+                local filter = (first.count > 0 or self.unreadSources) and "unread" or "all"
                 if old and old.id==first.id then filter=old.filter end
                 self:loadFeed(first.id,filter)
             end
@@ -205,7 +225,7 @@ end
 local function remember(s)
     if not s.apiPage or s.apiPage<1 then return end
     local entry={id=s.id,filter=s.filter,stories=s.stories,seen=s.seen,apiPage=s.apiPage,
-        rightPage=s.rightPage,more=s.more}
+        rightPage=s.rightPage,more=s.more,batchSize=s.batchSize,adjustPage=s.adjustPage}
     table.insert(s.cache,1,entry)
     local bytes=0
     for i,list in ipairs(s.cache) do
@@ -224,7 +244,8 @@ function Browser:loadFeed(id,filter)
     if s.id==id and s.filter==filter and not s.failed and (self.pending or (s.apiPage or 0)>0) then return end
     remember(s)
     self.ticket=(self.ticket or 0)+1
-    self.queued=nil
+    self.queued,self.waitingReader=nil,nil
+    s.batchSize,s.adjustPage=nil,nil
     s.id,s.filter,s.failed=id,filter,nil
     s.stories,s.seen,s.apiPage,s.rightPage,s.more={}, {},0,1,true
     self.pending=nil
@@ -242,10 +263,20 @@ end
 
 -- At most one list request runs at a time. A newer tap supersedes any
 -- queued selection, and an older reply can never paint over the new feed.
-function Browser:fetchBatch(advance)
+function Browser:fetchBatch(advance,reader)
     local s=self.state
     local id,filter,page=s.id,s.filter,s.apiPage+1
     if id==aggregate and filter=="all" then id="__newsblur_all_feeds__" end
+    -- The server removes read stories from its unread results. Find the
+    -- page containing the first unseen item, including a partial batch.
+    if s.adjustPage and filter=="unread" and s.batchSize then
+        local remaining=0
+        for _,story in ipairs(s.stories) do
+            if utils.isUnread(story) then remaining=remaining+1 end
+        end
+        page=math.min(page,1+math.floor(remaining/s.batchSize))
+    end
+    local lastPage=s.apiPage
     local ticket=self.ticket
     self:invalidate()
     local function current()
@@ -263,15 +294,25 @@ function Browser:fetchBatch(advance)
             if nextJob then nextJob() end
             if not current() then return end
             self.pending=nil
+            local waiting=self.waitingReader
+            self.waitingReader=nil
+            if waiting and waiting.closed then waiting=nil end
+            if waiting then
+                waiting.busy=nil
+                UI:setDirty(waiting,"ui")
+            end
             self.owner:attempt(function()
                 if not ok or not result then
                     s.failed=true
                     self:invalidate()
-                    return notify("Couldn’t load stories. Check Wi-Fi and tap Retry.")
+                    return notify(waiting and "Couldn’t load the next story. Tap Next story to retry."
+                        or "Couldn’t load stories. Check Wi-Fi and tap Retry.")
                 end
                 s.failed=nil
-                s.apiPage=page
                 local before=#s.stories
+                if before==0 and result.stories and #result.stories>0 then
+                    s.batchSize=#result.stories
+                end
                 for _,story in ipairs(result.stories or {}) do
                     if utils.appendUniqueStory(s.stories,s.seen,story) then
                         utils.normalizeStoryLink(story)
@@ -281,8 +322,25 @@ function Browser:fetchBatch(advance)
                         story._roomUnread=utils.isUnread(story)
                     end
                 end
-                s.more=#s.stories>before and result.more_stories~=false and result.more_stories~=0
-                if advance and s.rightPage==advance and #s.stories>advance*self.pageSize then
+                local more=result.more_stories~=false and result.more_stories~=0
+                if #s.stories==before and page<=lastPage and more and #(result.stories or {})>0 then
+                    -- An outstanding read may not have reached NewsBlur yet.
+                    -- Skip the duplicate batch without losing the open story.
+                    page=page+1
+                    if waiting then self:waitForNext(waiting) end
+                    self.pending="Loading more…"
+                    return start()
+                end
+                s.apiPage=page
+                s.adjustPage=nil
+                s.more=#s.stories>before and more
+                if waiting and UI:isWidgetShown(waiting) then
+                    if s.stories[waiting.index+1] then
+                        self:article(waiting.index+1,false,false,waiting)
+                    else
+                        notify("End of stories")
+                    end
+                elseif advance and s.rightPage==advance and #s.stories>advance*self.pageSize then
                     s.rightPage=advance+1
                 end
                 self:invalidate()
@@ -291,6 +349,10 @@ function Browser:fetchBatch(advance)
     end
     Network:runWhenConnected(function()
         if not current() then return end
+        if reader then
+            if reader.closed or reader.busy then return end
+            self:waitForNext(reader)
+        end
         self.pending=advance and "Loading more…" or "Loading…"
         self:invalidate()
         if self.busy then self.queued=start else start() end
@@ -345,8 +407,26 @@ function Browser:markRead(story)
     end)
 end
 
+function Browser:waitForNext(reader)
+    self.waitingReader=reader
+    reader.busy="Loading next story…"
+    UI:setDirty(reader,"ui")
+end
+
+function Browser:adjacent(reader,step)
+    local s=self.state
+    local target=reader.index+step
+    if reader.busy or reader.closed or s.stories[reader.index]~=reader.story then return end
+    if s.stories[target] then
+        self:article(target,false,false,reader)
+    elseif step>0 and s.more then
+        if self.pending then self:waitForNext(reader)
+        else self:fetchBatch(nil,reader) end
+    end
+end
+
 local saved,painter
-function Browser:article(i, hold, asDocument)
+function Browser:article(i, hold, asDocument, previous)
     local s = self.state
     local stories = s.stories
     local story = stories[i]
@@ -366,10 +446,13 @@ function Browser:article(i, hold, asDocument)
         local feed=s.feeds[tostring(story.story_feed_id or story.feed_id or s.id)]
         local ok,opened=pcall(function()
             return require("readingroom_article").open(self,story,
-                feed and feed.title or story.feed_title or "NewsBlur",painter)
+                feed and feed.title or story.feed_title or "NewsBlur",painter,i,previous)
         end)
         if ok and opened then
+            s.rightPage=math.ceil(i/self.pageSize)
             self:markRead(story)
+        elseif previous then
+            notify("Couldn’t open that story.")
         else
             logger.warn("Reading Room: using RSS Reader preview")
             b:createTapCallback(stories,i,ctx)()
@@ -498,7 +581,31 @@ function Browser:draw(bb)
     end
     rect(col,80,2,h-80,black)
     rect(0,start-2,w,2,black)
-    text("Publishers","NotoSerif-Bold.ttf",27,18,112,col-40)
+    text("Publishers","NotoSerif-Bold.ttf",23,16,112,col-182)
+    local function sourceTab(name,unread,start,width)
+        local active=self.unreadSources==unread
+        text(name,active and "tfont" or "cfont",20,start+width/2,112,width-10,"center",active and black or gray)
+        if active then rect(start+10,141,width-20,5,black) end
+        self:hit(start,80,width,66,function()
+            if active then return end
+            self.unreadSources=unread
+            G_reader_settings:saveSetting(sourceSetting,unread)
+            s.leftPage=1
+            self:visibleSources()
+            for i,item in ipairs(self.rows) do
+                if item.node.id==s.id then
+                    s.leftPage=math.ceil(i/self.sourceSize)
+                    break
+                end
+            end
+            self:invalidate()
+        end)
+    end
+    sourceTab("Unread",true,col-164,100)
+    sourceTab("All",false,col-64,64)
+    if self.unreadSources and #self.rows==1 then
+        text("No unread publishers","cfont",21,col/2,start+130,col-28,"center",gray)
+    end
     local x=col+22
     local area=w-x-24
     local function tab(title,filter,offset,span)

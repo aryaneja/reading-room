@@ -99,7 +99,15 @@ mod["libs/libkoreader-lfs"]={attributes=function()return "file"end}
 mod["ui/widget/booklist"]={getBookInfo=function()return {percent_finished=.42}end}
 mod.readhistory={hist={{file="A Room with a View.epub"},{file="On the Art of Walking.epub"},{file="The Time Machine.epub"}}}
 mod["apps/reader/readerui"]={showReader=onlyKindle}
-G_reader_settings={readSetting=function(t,k)return t[k]end,saveSetting=function(t,k,v)t[k]=v end}
+G_reader_settings={
+    readSetting=function(t,k)
+        if host.preference then return host:preference(k) end
+        return t[k]
+    end,
+    saveSetting=function(t,k,v)
+        if host.savePreference then host:savePreference(k,v) else t[k]=v end
+    end,
+}
 os.getenv=noop
 local ui={history={onShowHist=onlyKindle},bookinfo={},onClose=onlyKindle,
     instapaper={onInstapaperUnread=onlyKindle,ensureOnlineAndLoggedIn=onlyKindle},
@@ -116,6 +124,7 @@ return function(_,action,x,y,direction)
     if action=="article" or action=="full" then
         w:article(1)
         if action=="full" then stack[#stack]:fullText() end
+    elseif action=="back" and w.options then w:toggleOptions()
     elseif action=="back" and #stack>2 then UI:close(w)
     elseif action=="tap" or action=="swipe" then
         w:onGesture{ges=action,pos={x=x,y=y},direction=direction}

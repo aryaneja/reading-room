@@ -14,7 +14,9 @@ npm run preview
 This opens a self-contained local HTML file in your default browser. Once built, it works offline. To iterate, run `npm run watch`, edit the plugin Lua files, and refresh the browser after each rebuild. Stop the watcher with Ctrl+C.
 
 - Pick **Home**, **NewsBlur**, **Article** or **Full text** in the toolbar to restart at a particular screen. The selection becomes the starting screen on refresh. **Rotate** restarts the selected screen in the other orientation. **Reset** clears the sample state.
-- Click publishers and headlines, drag to swipe, or use the arrow keys. Escape goes back. Open the first headline to try Full text, Images and the type controls.
+- Choose **Unread** or **All** beside **Publishers** to filter the left pane. This is independent of the story filter. The preview starts with unread publishers. Reading the last story hides a publisher and any empty parent folders.
+- Open a headline and tap **Aa** for typeface, spacing, size and bold. Tap **Done** to close the panel. The preview remembers your choices until you reset or reload. The Kindle saves them in KOReader settings.
+- The outer footer arrows move between stories. The middle arrows and swipes turn pages. On desktop, press **Shift + ← / →** to switch stories and **← / →** to turn pages. Escape goes back.
 - Run `npm test` for navigation checks at three resolutions. Use `npm run build` to create `dist/Reading Room.html` without opening it.
 
 ### What carries over

@@ -40,6 +40,10 @@ local continuation=[[
 <p>We pull in just after eight. At the end of the platform a florist is unpacking buckets of flowers. The morning has barely begun.</p>]]
 local client={BASE_URL="https://example.invalid", read={}, originals={}}
 local function key(id,n) return tostring(id)..":"..n end
+-- Include quiet publishers, a completely read folder, and one last unread.
+for id,count in ipairs({15,7,0,1,6,12,0,4,0,0,0,0,5,13,8,0,6,4,14,7}) do
+    for i=count+1,#subjects do client.read[key(id,i)]=true end
+end
 function client:buildTree()
     local tree={children={}}
     local id=0
@@ -61,11 +65,17 @@ function client:fetchStories(feed,opts)
     local list={}
     local id=tonumber(feed)
     local limit=id and #subjects or 20*#subjects
-    for i=(opts.page-1)*10+1,math.min(opts.page*10,limit) do
+    local skipped=(opts.page-1)*10
+    for i=1,limit do
         local source=id or (i-1)%20+1
         local n=id and i or math.ceil(i/20)
         local hash=key(source,n)
-        if opts.read_filter=="all" or not self.read[hash] then
+        local include=opts.read_filter=="all" or not self.read[hash]
+        if include and skipped>0 then
+            skipped=skipped-1
+        elseif include and #list==10 then
+            return true,{stories=list,more_stories=true}
+        elseif include then
             local ix=(n-1+(source-1)*4)%#subjects+1
             local subject=subjects[ix]
             local body=ix==1 and train or "<p>"..subject[2].."</p>"
@@ -76,7 +86,7 @@ function client:fetchStories(feed,opts)
                 read=self.read[hash],permalink="https://example.invalid/"..hash})
         end
     end
-    return true,{stories=list,more_stories=opts.page*10<limit}
+    return true,{stories=list,more_stories=false}
 end
 function client:authorizedRequest(opts)
     local hash=opts.url:match("story_hash=(.+)$")

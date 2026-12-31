@@ -15,11 +15,17 @@ local job = require("readingroom_job")
 local Reader = Input:extend{covers_fullscreen=true}
 local black,white,gray,light=BB.COLOR_BLACK,BB.COLOR_WHITE,BB.COLOR_GRAY_4,BB.COLOR_GRAY_B
 local setting="readingroom_news_text_size"
+local families={"serif","sans-serif","monospace"}
+local spacing={"1.18","1.38","1.62"}
+local familySetting="readingroom_news_font_family"
+local spacingSetting="readingroom_news_line_spacing"
+local boldSetting="readingroom_news_bold"
+local panelHeight=252
 local imageTag="<%s*[Ii][Mm][Gg][^>]*>"
 local sequence=0
 local css=[[
 @page { margin: 0; }
-body { margin:0; padding:0; font-family:serif; line-height:1.38; text-align:left; color:#111; }
+body { margin:0; padding:0; text-align:left; color:#111; }
 h1 { font-size:1.46em; line-height:1.13; margin:.24em 0 .4em; }
 h2,h3,h4,h5,h6 { font-size:1.12em; line-height:1.24; margin:.9em 0 .3em; }
 .source { font:bold .77em sans-serif; color:#222; }
@@ -76,7 +82,11 @@ function Reader:init()
     self.scale=math.min(self.dimen.w/1000,self.dimen.h/880)
     self.w,self.h=self.dimen.w/self.scale,self.dimen.h/self.scale
     self.margin=round(math.min(88,self.w*.047)*self.scale)
-    self.top=round(114*self.scale)
+    self.family=G_reader_settings:readSetting(familySetting)
+    if not families[self.family] then self.family=1 end
+    self.spacing=G_reader_settings:readSetting(spacingSetting)
+    if not spacing[self.spacing] then self.spacing=2 end
+    self.bold=G_reader_settings:readSetting(boldSetting)==true
     self.font=math.min(43,math.max(23,tonumber(G_reader_settings:readSetting(setting)) or 30))
     self.parts={}
     self.link=self.story.story_permalink or self.story.permalink
@@ -101,16 +111,19 @@ function Reader:layout(mode,pictures,font)
     if not body:gsub("<[^>]*>",""):find("%S") and not pictures then
         body=part.count>0 and "<p>Tap Images to view this story.</p>" or "<p>No article text here. Try Full text.</p>"
     end
+    local top=round((114+(self.options and panelHeight or 0))*self.scale)
     local box=Html:new{dialog=self,dimen=Geom:new{x=0,y=0,w=self.dimen.w-2*self.margin,
-        h=self.dimen.h-self.top-round(96*self.scale)}}
+        h=self.dimen.h-top-round(96*self.scale)}}
     local ok=pcall(function()
-        local style=css
-        if pictures then style=css.."img { max-height:"..math.floor(box.dimen.h*.83).."pt; }" end
+        local style=css.."body {font-family:"..families[self.family]..";line-height:"..spacing[self.spacing]..
+            ";font-weight:"..(self.bold and "bold" or "normal")..";}"
+        if pictures then style=style.."img { max-height:"..math.floor(box.dimen.h*.83).."pt; }" end
         box:setContent(self.header..body,style,round(font*self.scale),false,false,pictures and part.base or nil)
         assert(box.page_count>0)
         local old=self.box
         if old and self.mode==mode then
-            local page=1+math.floor((old.page_number-1)*box.page_count/old.page_count+.5)
+            local position=self.anchor or (old.page_number-1)/old.page_count
+            local page=1+math.floor(position*box.page_count+.5)
             box:setPageNumber(math.min(page,box.page_count))
         end
         box:_render()
@@ -121,6 +134,7 @@ function Reader:layout(mode,pictures,font)
         return false
     end
     if self.box then self.box:free() end
+    self.top=top
     self.box,self.mode,self.pictures,self.font=box,mode,pictures,font
     story._roomMode=mode
     if UI:isWidgetShown(self) then UI:setDirty(self,"ui") end
@@ -215,22 +229,88 @@ function Reader:onCloseWidget()
     for _,part in pairs(self.parts) do if part.root then Assets.cleanupAssets(part.root) end end
 end
 function Reader:onSetDimensions() self:close() end
+function Reader:toggleOptions()
+    local opening=not self.options
+    if opening then self.anchor=(self.box.page_number-1)/self.box.page_count end
+    self.options=opening
+    if not self:layout(self.mode,self.pictures,self.font) then self.options=not opening end
+    if not self.options then self.anchor=nil end
+end
+
+function Reader:change(field,key,value)
+    local old=self[field]
+    if old==value then return end
+    self[field]=value
+    if self:layout(self.mode,self.pictures,self.font) then
+        G_reader_settings:saveSetting(key,value)
+    else
+        self[field]=old
+    end
+end
+
+-- Controls share a hit map with the drawing code. Reflow the story below
+-- the panel so the selected type and spacing are visible immediately.
+function Reader:drawOptions(text,rect)
+    self.controls={}
+    local function button(x,y,w,title,selected,fn,face)
+        rect(x,y,w,62,selected and black or BB.COLOR_GRAY_E)
+        text(title,face or "tfont",23,x+w/2,y+31,w-12,"center",selected and white or black)
+        table.insert(self.controls,{x=x,y=y,w=w,fn=fn})
+    end
+    local left,span=207,(self.w-241)/3
+    local function row(title,y,names,field,key,faces)
+        text(title,"cfont",24,34,y+31,left-46)
+        for i,name in ipairs(names) do
+            button(left+(i-1)*span,y,span-6,name,self[field]==i,function()
+                self:change(field,key,i)
+            end,faces and faces[i])
+        end
+    end
+    row("Typeface",109,{"Serif","Sans","Mono"},"family",familySetting,
+        {"NotoSerif-Regular.ttf","cfont","DroidSansMono.ttf"})
+    row("Spacing",187,{"Compact","Normal","Wide"},"spacing",spacingSetting)
+    text("Size","cfont",24,34,296,left-46)
+    button(left,265,span*.62,"A-",false,function()
+        self:change("font",setting,math.max(23,self.font-2))
+    end)
+    text(tostring(self.font),"tfont",25,left+span*.91,296,span*.53,"center")
+    button(left+span*1.20,265,span*.62,"A+",false,function()
+        self:change("font",setting,math.min(43,self.font+2))
+    end)
+    button(left+span*2,265,span-6,"Bold",self.bold,function()
+        self:change("bold",boldSetting,not self.bold)
+    end)
+    rect(0,90+panelHeight,self.w,2,black)
+end
+
 function Reader:onGesture(g)
     if not g.pos or self.closed then return true end
     self.browser.owner:attempt(function()
         local x,y=g.pos.x/self.scale,g.pos.y/self.scale
+        if self.options then
+            if g.ges~="tap" then return end
+            for _,button in ipairs(self.controls or {}) do
+                if x>=button.x and x<button.x+button.w and y>=button.y and y<button.y+62 then
+                    return button.fn()
+                end
+            end
+            if y>92 and y<=92+panelHeight then return end
+            self:toggleOptions()
+            if self.options or (y<=92 and x>=self.w-195) or (y>92 and y<self.h-76) then return end
+        end
         if g.ges=="swipe" then
             if g.direction=="west" or g.direction=="north" then self:turn(1)
             elseif g.direction=="east" or g.direction=="south" then self:turn(-1) end
         elseif g.ges=="tap" then
+            if y>=self.h-76 then
+                if x<self.w*.29 then return self.browser:adjacent(self,-1) end
+                if x>self.w*.71 then return self.browser:adjacent(self,1) end
+                return self:turn(x<self.w/2 and -1 or 1)
+            end
             if y>92 then return self:turn(x<self.w*.36 and -1 or 1) end
             if x<205 then return self:close() end
             if self.busy then return end
-            if x>=self.w-195 then
-                local size=math.min(43,math.max(23,self.font+(x<self.w-97 and -2 or 2)))
-                if size~=self.font and self:layout(self.mode,self.pictures,size) then
-                    G_reader_settings:saveSetting(setting,size)
-                end
+            if x>=self.w-195 then self:toggleOptions()
             elseif x>=self.w-422 then self:images()
             elseif x>=self.w*.4-19 then self:fullText()
             elseif self.mode~="feed" then self:layout("feed",false,self.font) end
@@ -258,17 +338,26 @@ function Reader:draw(bb)
     text("Images"..(n>0 and " "..n or ""),"tfont",22,w-352,45,148,nil,n>0 and black or light)
     if self.pictures then rect(w-400,84,186,6,black) end
     rect(w-196,23,2,44,light)
-    text("A","tfont",25,w-156,45,44,"center",self.font<=23 and light or black)
-    rect(w-144,44,15,3,self.font<=23 and light or black)
-    text("A+","tfont",31,w-54,45,88,"center",self.font>=43 and light or black)
+    text(self.options and "Done" or "Aa","NotoSerif-Bold.ttf",31,w-101,45,164,"center")
+    if self.options then rect(w-158,84,114,6,black) end
     rect(0,90,w,2,black)
+    if self.options then self:drawOptions(text,rect) end
     box:paintTo(bb,self.margin,self.top)
     rect(0,h-74,w,2,light)
     rect(0,h-76,w*box.page_number/box.page_count,4,black)
-    icon("chevron.left",53,h-36,39,box.page_number<=1)
-    icon("chevron.right",w-53,h-36,39,box.page_number>=box.page_count)
+    local s=self.browser.state
+    local prev=self.index>1 and not self.busy
+    local nextStory=(self.index<#s.stories or s.more) and not self.busy
+    icon("chevron.left",39,h-36,38,not prev)
+    text("Previous story","tfont",22,69,h-36,w*.29-78,nil,prev and black or light)
+    icon("chevron.right",w-39,h-36,38,not nextStory)
+    text("Next story","tfont",22,w-69,h-36,w*.29-78,"right",nextStory and black or light)
+    if not self.busy then
+        icon("chevron.left",w*.34,h-36,32,box.page_number<=1)
+        icon("chevron.right",w*.66,h-36,32,box.page_number>=box.page_count)
+    end
     local status=self.busy or ("Page "..box.page_number.." of "..box.page_count)
-    text(status,"cfont",22,w/2,h-37,w-220,"center",gray)
+    text(status,"cfont",22,w/2,h-37,self.busy and w*.4 or w*.27,"center",gray)
 end
 
 function Reader:paintTo(bb)
@@ -280,9 +369,10 @@ function Reader:paintTo(bb)
     end
 end
 
-function Reader.open(browser,story,publisher,painter)
-    local view=Reader:new{browser=browser,story=story,publisher=publisher,painter=painter}
+function Reader.open(browser,story,publisher,painter,index,previous)
+    local view=Reader:new{index=index,browser=browser,story=story,publisher=publisher,painter=painter}
     if not view:layout(story._roomMode or "feed",false,view.font) then return false end
+    if previous then previous:close() end
     UI:show(view,"ui")
     return true
 end

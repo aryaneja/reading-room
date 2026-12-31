@@ -8,6 +8,10 @@ const images=new Map()
 let dispatch, angle=false, start, hide, column
 const gray = c => 'rgb('+c+','+c+','+c+')'
 function font(name,size){
+  if(name.includes('Mono')){
+    ctx.font=size+'px monospace'
+    return
+  }
   ctx.font=(name==='tfont'||name.includes('Bold')?'700 ':'400 ')+size+'px rr'+(name.includes('Serif')?'serif':'sans')
 }
 function fitText(text,max){
@@ -21,7 +25,10 @@ function fitText(text,max){
   }
   return chars.slice(0,lo).join('')+'…'
 }
+const preferences=new Map()
 const host={
+  preference(key){return preferences.get(key)},
+  savePreference(key,value){preferences.set(key,value)},
   notice(text){
     clearTimeout(hide)
     message.textContent=text
@@ -67,8 +74,10 @@ const host={
   layout(body,css,fontSize,w,h){
     // Isolate the native reader stylesheet and use browser columns for pages.
     const style=document.createElement('style')
-    style.textContent=css.replace(/\bbody\s*\{/g,'.article {')+
-      '.article{font-family:rrserif,serif;column-fill:auto;column-gap:0;overflow-wrap:anywhere}.source,.byline,figcaption{font-family:rrsans,sans-serif}'
+    style.textContent=css.replace(/\bbody\s*\{/g,'.article {')
+      .replaceAll('font-family:serif;', 'font-family:rrserif,serif;')
+      .replaceAll('font-family:sans-serif;', 'font-family:rrsans,sans-serif;')+
+      '.article{column-fill:auto;column-gap:0;overflow-wrap:anywhere}.source,.byline,figcaption{font-family:rrsans,sans-serif}'
     column=document.createElement('div')
     column.className='article'
     Object.assign(column.style,{width:w+'px',height:h+'px',fontSize:fontSize+'px',columnWidth:w+'px'})
@@ -137,7 +146,10 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape')run('back')
   if(['ArrowLeft','ArrowRight'].includes(e.key)){
     e.preventDefault()
-    run('swipe',canvas.width*.8,canvas.height*.5,e.key==='ArrowRight'?'west':'east')
+    const next=e.key==='ArrowRight'
+    if(e.shiftKey && ['article','full'].includes(paper.dataset.view)){
+      run('tap',canvas.width*(next ? .91 : .09),canvas.height*.975)
+    }else run('swipe',canvas.width*.8,canvas.height*.5,next?'west':'east')
   }
 })
 async function boot(){
@@ -158,6 +170,7 @@ async function boot(){
     paper.focus({preventScroll:true})
   }
   find('#reset').onclick=()=>{
+    preferences.clear()
     if(!inline) location.hash='news'
     reset()
   }
