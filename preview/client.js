@@ -31,7 +31,26 @@ function fitText(text,max){
   }
   return chars.slice(0,lo).join('')+'…'
 }
+// Persist the sample publications separately from Kindle accounts. Some
+// embedded previews disallow storage, so keep the in-memory defaults too.
+const storageKey='reading-room.preview.full-text'
 const preferences=new Map()
+try{
+  for(const key of JSON.parse(localStorage.getItem(storageKey)||'[]')){
+    if(/^readingroom_full_text_\d+$/.test(key))preferences.set(key,true)
+  }
+}catch{}
+function saveModes(){
+  const modes=[...preferences].filter(([k,v])=>k.startsWith('readingroom_full_text_')&&v)
+  try{localStorage.setItem(storageKey,JSON.stringify(modes.map(([key])=>key)))}catch{}
+}
+const hints={
+  contents:'Back to stories',article:'Show full text for this publication',
+  'article.fill':'Use the feed for this publication',text:'Reading settings',
+  'chevron.first':'Previous story','chevron.last':'Next story',
+  'star.empty':'Star article','star.full':'Starred',more:'More options'
+}
+let controls=[]
 const host={
   dialog(title,labels){
     choices.replaceChildren()
@@ -60,7 +79,10 @@ const host={
     return available
   },
   preference(key){return preferences.get(key)},
-  savePreference(key,value){preferences.set(key,value)},
+  savePreference(key,value){
+    preferences.set(key,value)
+    if(key.startsWith('readingroom_full_text_'))saveModes()
+  },
   notice(text){
     clearTimeout(hide)
     message.textContent=text
@@ -90,22 +112,9 @@ const host={
   icon(name,x,y,w,h,dim){
     ctx.save()
     ctx.globalAlpha=dim ? .28 : 1
-    if(images.has(name)) ctx.drawImage(images.get(name),x,y,w,h)
-    else {
-      const paths={'chevron.left':'M15 5L8 12L15 19','chevron.right':'M9 5L16 12L9 19',
-        'appbar.menu':'M3 5H21M3 12H21M3 19H21',
-        'chevron.first':'M12 5L5 12L12 19M20 5L13 12L20 19',
-        'chevron.last':'M4 5L11 12L4 19M12 5L19 12L12 19',
-        'star.empty':'M12 2L15 8.5L22 9.2L16.8 14.1L18.3 21L12 17.5L5.7 21L7.2 14.1L2 9.2L9 8.5Z'}
-      ctx.translate(x,y)
-      ctx.scale(w/24,h/24)
-      ctx.lineWidth=1.8
-      ctx.lineJoin='round'
-      ctx.strokeStyle='#111'
-      const path=new Path2D(paths[name==='star.full'?'star.empty':name])
-      if(name==='star.full'){ctx.fillStyle='#111';ctx.fill(path)}
-      ctx.stroke(path)
-    }
+    ctx.drawImage(images.get(name),x,y,w,h)
+    const hint=name.startsWith('./icons/') && hints[name.slice('./icons/'.length,-4)]
+    if(hint)controls.push({x:x+w/2,y:y+h/2,size:w,hint})
     ctx.restore()
   },
   layout(body,css,fontSize,w,h){
@@ -139,6 +148,7 @@ function resize(){
 }
 function run(action,...args){
   if(!dispatch) return
+  controls=[]
   page.style.display='none'
   choices.hidden=true
   try{
@@ -165,6 +175,11 @@ function point(e){
   const b=paper.getBoundingClientRect()
   return [(e.clientX-b.left)*canvas.width/b.width,(e.clientY-b.top)*canvas.height/b.height]
 }
+paper.onpointermove=e=>{
+  if(e.pointerType!=='mouse')return
+  const [x,y]=point(e)
+  paper.title=controls.find(c=>Math.abs(c.x-x)<c.size && Math.abs(c.y-y)<c.size)?.hint||''
+}
 let pressedAt
 paper.oncontextmenu=e=>e.preventDefault()
 paper.onpointerdown=e=>{
@@ -190,7 +205,7 @@ document.addEventListener('keydown',e=>{
     e.preventDefault()
     const next=e.key==='ArrowRight'
     if(e.shiftKey && ['article','full','saved'].includes(paper.dataset.view)){
-      run('tap',canvas.width*(next ? .91 : .09),canvas.height*.975)
+      run('tap',canvas.width*(next ? .93 : .77),canvas.height*.975)
     }else run('swipe',canvas.width*.8,canvas.height*.5,next?'west':'east')
   }
 })
@@ -205,14 +220,16 @@ async function boot(){
     ...['400','700'].flatMap(weight=>['rrsans','rrserif'].map(face=>document.fonts.load(weight+' 24px '+face)))
   ])
   reset(location.hash.slice(1)||'news')
+  if(!inline && location.hash==='#full') location.hash='article'
   scene.onchange=()=>{
     const view=scene.value
-    if(!inline) location.hash=view
+    if(!inline) location.hash=view==='full'?'article':view
     reset(view)
     paper.focus({preventScroll:true})
   }
   find('#reset').onclick=()=>{
     preferences.clear()
+    saveModes()
     if(!inline) location.hash='news'
     reset()
   }

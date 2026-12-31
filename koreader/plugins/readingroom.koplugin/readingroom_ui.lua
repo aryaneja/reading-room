@@ -64,7 +64,7 @@ end
 
 -- Use actual device font metrics and wrap at word boundaries. TextWidget
 -- truncates only the final line, including titles without spaces.
-function View.painter(bb,scale,wraps)
+function View.painter(bb,scale,wraps,path)
     local function px(n) return round(n*scale) end
     local function rect(x,y,w,h,color)
         bb:paintRect(px(x),px(y),math.max(1,px(x+w)-px(x)),math.max(1,px(y+h)-px(y)),color)
@@ -112,7 +112,7 @@ function View.painter(bb,scale,wraps)
         line(value,y)
     end
     local function icon(name,x,y,size,dim,file)
-        local widget=Icon:new{icon=name,file=file,width=px(size),height=px(size),dim=dim}
+        local widget=Icon:new{file=file or path.."/icons/"..name..".svg",width=px(size),height=px(size),dim=dim}
         widget:paintTo(bb,px(x-size/2),px(y-size/2))
         widget:free()
     end
@@ -132,7 +132,7 @@ end
 
 
 function View:header(bb)
-    local text,rect,icon=View.painter(bb,self.scale,self.wraps)
+    local text,rect,icon=View.painter(bb,self.scale,self.wraps,self.owner.path)
     local w=self.w
     self.hits={}
     rect(0,0,w,self.h,white)

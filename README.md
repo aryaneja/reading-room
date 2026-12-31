@@ -15,15 +15,17 @@ This opens a self-contained local HTML file in your default browser. Once built,
 
 - Tap **NewsBlur** or **Instapaper** at the top to switch services. The desktop toolbar restarts at either list or at **Article**, **Full text** or **Saved article**. The selection becomes the starting screen on refresh. **Rotate** restarts the selected screen in the other orientation. **Reset** clears the sample state.
 - Choose **Unread** or **All** beside **Publishers** to filter the left pane. This is independent of the story filter. The preview starts with unread publishers. Reading the last story hides a publisher and any empty parent folders.
-- Open a headline and tap **Aa** for typeface, spacing, size and bold. Tap **Done** to close the panel. The preview remembers your choices until you reset or reload. The Kindle saves them in KOReader settings.
-- Double chevrons switch stories. Single chevrons and swipes turn pages. On desktop, press **Shift + ← / →** to switch stories and **← / →** to turn pages. Escape goes back.
+- Open a headline and tap **Aa** for typeface, spacing, size and bold. Tap the same icon or the article to close the panel. The preview remembers your choices until you reset or reload. The Kindle saves them in KOReader settings.
+- Double chevrons switch stories. Swipe or tap the left or right side of the article to turn pages. The page count is informational. The list icon returns to the headlines. On desktop, press **Shift + ← / →** to switch stories and **← / →** to turn pages. Escape goes back.
 - Run `npm test` for navigation checks at three resolutions. Use `npm run build` to create `dist/Reading Room.html` without opening it.
 
 ### Reading articles
 
 Reading Room opens NewsBlur by default. The two Kindle Library shortcuts still go directly to their respective services. The top-left menu lets you resume the most recent cached article from each service, open offline stories, return to KOReader or exit to Kindle. Reading Room no longer scans your library or opens books. KOReader and its plugins remain available separately.
 
-Hold a NewsBlur headline to mark it read or unread. Tap a headline to read, then choose **Feed** or **Full text**. In Instapaper, choose **Unread**, **Starred**, **Archive** or a folder. Tap the star in an article to favourite it. Hold a headline or tap **…** while reading to archive or delete it. Deleting requires confirmation. Switching articles or closing the reader after turning a page queues the approximate position through the Instapaper plugin.
+Hold a NewsBlur headline to mark it read or unread. Tap a headline to read. The bottom document icon toggles between the feed (outline) and full text (filled). Reading Room remembers the last successful choice per NewsBlur feed ID, including in All unread. If full text is unavailable, you can keep reading the feed. The preference stays on your device. The desktop preview stores sample feed choices in browser storage where available. Reset clears them.
+
+In Instapaper, choose **Unread**, **Starred**, **Archive** or a folder. Tap the star in an article to favourite it. Hold a headline or tap **…** while reading to archive or delete it. Deleting requires confirmation. Switching articles or closing the reader after turning a page queues the approximate position through the Instapaper plugin.
 
 Reading Room reuses up to six Instapaper lists and six article bodies (5 MiB combined for bodies) in memory for ten minutes. The refresh icon reloads the selected list and clears the text cache. Images are temporary.
 
@@ -35,9 +37,9 @@ The preview substitutes synthetic stories, local artwork, a canvas and browser H
 
 ### Fonts and images
 
-**Aa** lists available faces, preferring Bookerly, Amazon Ember and Caecilia. Each platform uses its own installed fonts. The Kindle reads KOReader’s font list and stages selected font files in its local RSS cache for MuPDF. Device fonts are excluded from the package and repository.
+**Aa** lists available faces, preferring Bookerly, Amazon Ember and Caecilia. Each platform uses its own installed fonts. The Kindle reads KOReader’s font list and stages selected font files in its local RSS cache for MuPDF. Device fonts are excluded from the package and repository. The plugin and preview use the same original monochrome SVG controls, with no system icon font required.
 
-Opening an Instapaper article or a NewsBlur story in Feed or Full text starts background image downloads. The Kindle contacts the image hosts directly. Successful images are shared between views while the article is open, then removed on close. Tap the picture icon to hide or show them. Missing images get a second attempt, using an alternate URL if available. Tap **Retry** to try the remaining images again. An offline reader can continue with the text. A publisher can block an image or serve a format the renderer cannot display.
+Opening an Instapaper article or a NewsBlur story in Feed or Full text starts background image downloads. The Kindle contacts the image hosts directly. Successful images are shared between views while the article is open, then removed on close. Missing images get a second attempt, using an alternate URL if available. Reading Room retries missing images automatically when Wi-Fi reconnects. An offline reader can continue with the text. A publisher can block an image or serve a format the renderer cannot display.
 
 ## Kindle package
 

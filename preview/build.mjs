@@ -1,4 +1,4 @@
-import {readFileSync, writeFileSync, mkdirSync, watch} from 'node:fs'
+import {readdirSync, readFileSync, writeFileSync, mkdirSync, watch} from 'node:fs'
 import {resolve} from 'node:path'
 import {spawn} from 'node:child_process'
 import {source, plugin, read} from './source.mjs'
@@ -7,7 +7,8 @@ const uri = (file,type) => 'data:'+type+';base64,'+readFileSync(file).toString('
 const output=resolve('dist/Reading Room.html')
 function build(){
   const assets={}
-  for(const name of ['newsblur.png','instapaper.png','reload.svg','picture.svg']){
+  const icons=readdirSync(plugin+'/icons').filter(f=>f.endsWith('.svg')).map(f=>'icons/'+f)
+  for(const name of ['newsblur.png','instapaper.png','reload.svg',...icons]){
     assets['./'+name]=uri(plugin+'/'+name,name.endsWith('png')?'image/png':'image/svg+xml')
   }
   assets['rail.svg']=uri('preview/rail.svg','image/svg+xml')
@@ -40,7 +41,7 @@ if(process.argv.includes('--open')){
 }
 if(process.argv.includes('--watch')){
   let timer
-  for(const path of [plugin,'preview']) watch(path,()=>{
+  for(const path of [plugin,plugin+'/icons','preview']) watch(path,()=>{
     clearTimeout(timer)
     timer=setTimeout(()=>{try{build()}catch(error){console.error(error.message)}},120)
   })

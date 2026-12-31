@@ -127,13 +127,13 @@ local function stored(sources,files)
     end
 end
 
-function Images.render(part,files,visible)
+function Images.render(part,files)
     part.loaded=0
     return (part.html:gsub('<img data%-slot="(%d+)">',function(i)
         local relative=stored(part.slots[tonumber(i)],files)
         if not relative then return "" end
         part.loaded=part.loaded+1
-        return visible and '<img src="'..relative..'">' or ""
+        return '<img src="'..relative..'">'
     end))
 end
 
