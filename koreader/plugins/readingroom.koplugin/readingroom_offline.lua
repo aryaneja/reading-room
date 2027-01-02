@@ -77,6 +77,12 @@ local function record(owner,service,snapshot)
 end
 
 function Offline.status(owner)
+    local current=owner.active and owner.active.section
+    local scan=current=="newsblur" and owner.downloads and owner.downloads.newsblur
+    if scan and type(scan.cursor)=="table" then
+        if scan.phase=="Images" then return "Images · "..scan.count end
+        return "Feeds "..scan.cursor.index.."/"..#scan.cursor.feeds
+    end
     local count,active,running,errors,stage=0,0,0,0,nil
     for service in pairs(names) do
         local ticket=owner.downloads and owner.downloads[service]
@@ -204,11 +210,7 @@ local function list(client,news,cursor)
         local byFeed=type(cursor)=="table"
         local feed=byFeed and cursor.feeds[cursor.index]
         local ok,data=require("readingroom_images").fetchStories(client,feed and feed.id or "__newsblur_all_unread__",
-            {read_filter="unread",page=byFeed and cursor.page or cursor})
-        if data=="premium" and byFeed then
-            cursor.index,cursor.page=cursor.index+1,1
-            return true,{items={},unavailable=true,next=cursor.feeds[cursor.index] and cursor}
-        end
+            {read_filter="unread",page=byFeed and cursor.page or cursor,background=true})
         if not ok or type(data)~="table" or type(data.stories)~="table" then return false,data end
         if data.limited then
             local success,scope=subscriptions(client)
@@ -217,12 +219,15 @@ local function list(client,news,cursor)
             return true,{items={},next=scope.feeds[1] and scope}
         end
         local more=data.more_stories
-        local again=#data.stories>0 and more~=false and tonumber(more)~=0
+        -- Hidden stories can leave a publisher page empty even though
+        -- NewsBlur explicitly reports another page.
+        local again=(#data.stories>0 or (byFeed and more==true)) and more~=false and tonumber(more)~=0
         if not byFeed then return true,{items=data.stories,next=again and cursor+1} end
         for _,story in ipairs(data.stories) do
             story.story_feed_id=story.story_feed_id or feed.id
             story.feed_title=story.feed_title or feed.title
         end
+        if again and cursor.page>=400 then return false,"parse" end
         if again then cursor.page=cursor.page+1
         else cursor.index,cursor.page=cursor.index+1,1 end
         return true,{items=data.stories,next=cursor.feeds[cursor.index] and cursor}
@@ -289,6 +294,9 @@ local function start(owner,service,auto,force)
     end
     owner.downloads=owner.downloads or {}
     local jobs=owner.downloads
+    if service=="newsblur" and force and jobs[service] and jobs[service].phase=="Images" then
+        jobs[service]=nil
+    end
     if jobs[service] then
         if not auto then notice(names[service].." is already syncing.") end
         return
@@ -300,8 +308,9 @@ local function start(owner,service,auto,force)
         for _,item in ipairs(old.stories) do Offline.rememberLength(client,item) end
     end
     local started=os.time()
-    if auto and not force and old.updated and started-old.updated<Offline.interval then return end
     local news=service=="newsblur"
+    if auto and not force and old.updated and started-old.updated<Offline.interval
+        and (not news or old.filtered) then return end
     local api=news and client or setmetatable({settings={saveSetting=function()end,flush=function()end}},{__index=client})
     local ticket={removed={},count=0,auto=auto,phase="Checking"}
     jobs[service]=ticket
@@ -315,10 +324,16 @@ local function start(owner,service,auto,force)
         jobs[service]=nil
         return false
     end
+    local function publish(force)
+        if not news then return end
+        local view=owner.active
+        if view and view.client==client and view.onDownloadsReady then view:onDownloadsReady(force) end
+    end
     local function stop(reason)
         jobs[service]=nil
         owner.offlineErrors=owner.offlineErrors or {}
         owner.offlineErrors[service]=reason
+        publish(true)
         update(owner,true)
         if not news and owner.active and owner.active.measurePage then owner.active:measurePage() end
         if not auto then notice(reason or ticket.count.." saved for offline reading.") end
@@ -340,11 +355,17 @@ local function start(owner,service,auto,force)
         elseif news and type(ticket.cursor)=="table" then
             table.sort(stories,function(a,b)return (tonumber(a.timestamp) or 0)>(tonumber(b.timestamp) or 0) end)
         end
-        if not store.write(file,{updated=complete and started or nil,stories=stories,tree=tree or old.tree}) then
+        local snapshot={updated=complete and started or nil,stories=stories,tree=tree or old.tree}
+        if news then snapshot.filtered=complete or old.filtered end
+        if not store.write(file,snapshot) then
             stop("Can’t save downloads. Check free space.")
             return false
         end
-        record(owner,service,{stories=stories,updated=complete and started or nil})
+        record(owner,service,snapshot)
+        if news then
+            client._roomRevision=(client._roomRevision or 0)+1
+            publish(complete)
+        end
         update(owner)
         if complete then
             store.prune(file,stories)
@@ -357,7 +378,6 @@ local function start(owner,service,auto,force)
                 end
                 store.prune(file..".links",keep)
             end
-            if cache then job(function()Cache.trim(cache);return true end,function()end) end
         end
         return true
     end
@@ -366,6 +386,14 @@ local function start(owner,service,auto,force)
         if Network.isConnected and not Network:isConnected() then return stop("Offline. Reconnect to finish.") end
         local function finish(ok,result)
             if not active() then return end
+            -- Skip a missing subscription or a publisher error after its
+            -- retry. Stop the scan on account, connection and rate errors.
+            local cursor=ticket.cursor
+            if not ok and readingList and news and type(cursor)=="table"
+                and (result=="missing" or result=="server" or result=="response" or result=="premium") then
+                cursor.index,cursor.page=cursor.index+1,1
+                ok,result=true,{items={},unavailable=true,next=cursor.feeds[cursor.index] and cursor}
+            end
             if not ok or not result then
                 if readingList and news then return stop(require("readingroom_news_request").message(result)) end
                 return stop("Download interrupted. Try again later.")
@@ -412,6 +440,9 @@ local function start(owner,service,auto,force)
             pictures(items,last+1,done)
         end)
     end
+    -- Queue only references, never all the HTML. Finish publisher text
+    -- before letting a slow image or linked site block the next publisher.
+    local deferred={}
     local page
     local function process(batch)
         local todo,photos={},{}
@@ -427,7 +458,9 @@ local function start(owner,service,auto,force)
                 added=added+1
                 b.key=key
                 b.getLinked=news and G_reader_settings:readSetting("readingroom_linked_download_"..tostring(b.story_feed_id or b.feed_id or ""))
-                if cache or b.getLinked then photos[#photos+1]=b end
+                if news and (cache or b.getLinked) then
+                    deferred[#deferred+1]={key=key,getLinked=b.getLinked,_roomImages=b._roomImages}
+                elseif cache then photos[#photos+1]=b end
                 local cached=existing[key]
                 if cached and not news then bookmarkMetadata(cached,b) end
                 if news then
@@ -438,6 +471,7 @@ local function start(owner,service,auto,force)
                     if cached then
                         cached.feed=feed
                         cached.source=b.feed_title or cached.source
+                        cached.checked=true
                     end
                 end
                 local feed=tostring(b.story_feed_id or b.feed_id or "")
@@ -453,16 +487,17 @@ local function start(owner,service,auto,force)
         local index=1
         local function chunk()
             if index>#todo then
+                if news and #todo==0 and added>0 and not old.filtered and not checkpoint(false) then return end
                 return pictures(photos,1,function()
                     if batch.next then return page(batch.next) end
-                    if (skipped>0 or unavailable>0) and not checkpoint(false) then return end
-                    if unavailable>0 then return stop("Some publishers were unavailable. Previous downloads kept.") end
-                    if skipped>0 then return stop(skipped.." unavailable. Previous downloads kept.") end
-                    if checkpoint(true) then
+                    local complete=skipped==0 and unavailable==0
+                    if not checkpoint(complete) then return end
+                    pictures(deferred,1,function()
+                        if cache then job(function()Cache.trim(cache);return true end,function()end) end
+                        if unavailable>0 then return stop("Some publishers were unavailable. Previous downloads kept.") end
+                        if skipped>0 then return stop(skipped.." unavailable. Previous downloads kept.") end
                         stop()
-                        local view=owner.active
-                        if news and view and view.onDownloadsReady then view:onDownloadsReady() end
-                    end
+                    end)
                 end)
             end
             local last=math.min(index+3,#todo)
@@ -487,6 +522,7 @@ local function start(owner,service,auto,force)
                             return stop("Download paused. Check free space.")
                         end
                         item.story_content=nil
+                        if news then item.checked=true end
                         existing[item.id]=item
                         if not news then Offline.rememberLength(client,item) end
                     end

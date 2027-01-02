@@ -19,6 +19,7 @@ local function classify(err)
     local s=tostring(err):lower()
     local code=tonumber(s:match("http (%d%d%d)"))
     if code==429 then return "limited" end
+    if code==404 or code==410 then return "missing" end
     if code and code>=500 then return "server" end
     if code==401 or code==403 or s:find("credentials") or s:find("session cookie") or s:find("signed out") then return "auth" end
     if s:find("premium") then return "premium" end

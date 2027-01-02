@@ -85,7 +85,9 @@ Tap a **headline marked ↗** inside an article to open the destination supplied
 
 ### Troubleshooting NewsBlur refresh
 
-When NewsBlur supplies a limited preview of its combined feed, Reading Room displays the returned stories alongside unread articles already downloaded to this device. Selecting a publisher requests that subscription directly. Offline sync checks active publishers with unread items individually if the combined list is limited. This can take longer on large accounts.
+If NewsBlur returns only a preview of the combined feed, leave automatic downloads on or tap **Offline reading → Download NewsBlur unread**. Reading Room checks each active publisher with unread stories. The download indicator shows publisher progress. **All unread** fills in as text arrives, before images and linked pages finish. You can open a story while the scan runs.
+
+The initial unread count excludes inactive subscriptions. After a successful publisher scan, **All unread** shows the number of unread stories available in the list. This can differ from the total reported by NewsBlur. If a publisher is unavailable, Reading Room keeps earlier downloads and lets you retry. After upgrading, the first scan rechecks older downloads before adding them to the live list.
 
 Reading Room keeps the current list visible while it fetches subscriptions and headlines. It retries a transient read failure once and can renew an expired session. A rate limit means you should wait before refreshing. An authentication error means you should check your NewsBlur account in RSS Reader.
 

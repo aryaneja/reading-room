@@ -42,6 +42,7 @@ local function indexTree(root)
                 local id, data = tostring(node.id), node.feed or {}
                 if not feeds[id] then
                     local count = (tonumber(data.ps) or 0) + (tonumber(data.nt) or 0)
+                    if data.active==false or tonumber(data.active)==0 then count=0 end
                     feeds[id] = {id=id,title=clean(node.title or id),count=count,site=data.feed_link}
                     table.insert(order,feeds[id])
                     total = total + count
@@ -58,9 +59,9 @@ end
 
 -- Rebuild an immediately usable publisher list from the offline index.
 -- Text stays in separate files until the corresponding headline is tapped.
-local function downloaded(owner)
+local function downloaded(owner,verifiedOnly)
     local snapshot,file=Offline.snapshot(owner,"newsblur")
-    if not snapshot or #snapshot.stories==0 then return end
+    if not snapshot or (#snapshot.stories==0 and not verifiedOnly) then return end
     local all={id=aggregate,title="All unread",count=0}
     local s={cache={},updated=0,roots={},feeds={[aggregate]=all},stories={},leftPage=1,rightPage=1,
         collapsed={},filter="unread",id=aggregate,apiPage=1,file=file,more=false}
@@ -68,7 +69,10 @@ local function downloaded(owner)
     for _,entry in ipairs(Queue.pending(owner,"newsblur")) do pending[entry.id]=entry end
     for _,item in ipairs(snapshot.stories) do
         local id=item.feed or item.id:match("^(%d+):")
-        if id and id~="" and (not pending[item.id] or pending[item.id].unread) then
+        -- Older publisher scans could include read items. Keep the offline
+        -- copies available, but only merge checked rows into the live list.
+        if (not verifiedOnly or snapshot.filtered or item.checked)
+            and id and id~="" and (not pending[item.id] or pending[item.id].unread) then
             local node=s.feeds[id]
             if not node then
                 node={id=id,title=item.source or id,count=0}
@@ -82,6 +86,10 @@ local function downloaded(owner)
             utils.setStoryReadState(story,false)
             table.insert(s.stories,story)
         end
+    end
+    if verifiedOnly then
+        s.complete=snapshot.filtered and snapshot.updated~=nil
+        return s
     end
     if #s.stories==0 then return end
     local tree=Offline.publisherTree(owner) or snapshot.tree
@@ -249,10 +257,18 @@ end
 
 -- Add locally saved unread articles to a limited River preview. Keep the
 -- live publisher tree so selecting a publisher still makes a normal request.
-local function includeDownloads(owner,s)
+local function includeDownloads(browser,s)
+    s.revision=browser.client._roomRevision
+    local saved=downloaded(browser.owner,true)
+    if not saved then return end
     -- Rebuild the local portion after a scan so removed items cannot linger.
-    local live={}
-    for _,story in ipairs(s.stories) do
+    local live,prior,positions={},{},{}
+    for i,story in ipairs(s.stories) do
+        local key=utils.storyUniqueKey(story)
+        if key then
+            prior[key]=story
+            if s.rightPage>1 then positions[key]=i end
+        end
         if not story.download then live[#live+1]=story end
     end
     s.stories,s.seen=live,{}
@@ -260,32 +276,48 @@ local function includeDownloads(owner,s)
         local key=utils.storyUniqueKey(story)
         if key then s.seen[key]=true end
     end
-    local saved=downloaded(owner)
-    if not saved then return end
     s.file=saved.file
     local group=s.feeds[s.id] and s.feeds[s.id].publishers
     for _,story in ipairs(saved.stories) do
         if s.id==aggregate or (group and group[story.story_feed_id]) then
+            local previous=prior[story.story_hash]
+            if previous and previous.download then
+                previous.download=story.download
+                story=previous
+            end
             utils.appendUniqueStory(s.stories,s.seen,story)
         end
     end
     local oldest=G_reader_settings:readSetting("readingroom_oldest_"..s.id)
     table.sort(s.stories,function(a,b)
+        -- Keep the pages already being browsed stable as batches arrive.
+        local i,j=positions[utils.storyUniqueKey(a)],positions[utils.storyUniqueKey(b)]
+        if i or j then return (i or math.huge)<(j or math.huge) end
         local x,y=tonumber(a.timestamp) or 0,tonumber(b.timestamp) or 0
         if x==y then return tostring(a.story_hash)<tostring(b.story_hash) end
         if oldest then return x<y end
         return x>y
     end)
+    s.rightPage=math.min(s.rightPage,math.max(1,math.ceil(#s.stories/browser.pageSize)))
+    if saved.complete and s.id==aggregate and s.filter=="unread" then
+        local count=0
+        for _,story in ipairs(s.stories) do
+            if utils.isUnread(story) then count=count+1 end
+        end
+        s.feeds[aggregate].count=count
+    end
 end
 
-function Browser:onDownloadsReady()
+function Browser:onDownloadsReady(force)
     local s=self.state
     if not s then return end
     for i=#s.cache,1,-1 do
         if s.cache[i].limited then table.remove(s.cache,i) end
     end
-    if s.limited and s.rightPage==1 and UI:getTopmostVisibleWidget()==self then
-        includeDownloads(self.owner,s)
+    if s.limited and not self.options and s.revision~=self.client._roomRevision and UI:getTopmostVisibleWidget()==self
+        and (force or os.time()-(self.lastMerge or 0)>=3) then
+        self.lastMerge=os.time()
+        includeDownloads(self,s)
         self:invalidate()
     end
 end
@@ -409,7 +441,7 @@ function Browser:fetchBatch(advance,reader)
                 end
                 if result.limited then
                     s.limited=true
-                    includeDownloads(self.owner,s)
+                    includeDownloads(self,s)
                 end
                 local more=result.more_stories~=false and result.more_stories~=0
                 if #s.stories==before and page<=lastPage and more and #(result.stories or {})>0 then
@@ -629,6 +661,12 @@ function Browser:article(i, hold, previous)
 end
 
 function Browser:draw(bb)
+    -- A sync may have finished under a reader, dialog or different tab.
+    local state=self.state
+    if state and state.limited and state.revision~=self.client._roomRevision
+        and UI:getTopmostVisibleWidget()==self and not self.options then
+        includeDownloads(self,state)
+    end
     local text,rect,icon=self:header(bb)
     local w,h,col=self.w,self.h,self.split
     local s=self.state
@@ -804,7 +842,7 @@ function Browser:refreshData(manual)
         end
         if data.result.limited then
             s.limited=true
-            includeDownloads(self.owner,s)
+            includeDownloads(self,s)
         end
         s.batchSize=#s.stories
         s.more=s.batchSize>0 and data.result.more_stories~=false and data.result.more_stories~=0

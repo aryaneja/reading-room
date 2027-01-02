@@ -11,6 +11,7 @@ function Images.fetchStories(client,id,options)
     local proxy=setmetatable({},{__index=client})
     local metadata={}
     local limited=false
+    local hasMore
     function proxy:authorizedRequest(request)
         if options.publishers and request.url:find("/reader/river_stories",1,true) then
             for id in pairs(options.publishers) do
@@ -19,6 +20,18 @@ function Images.fetchStories(client,id,options)
         end
         if options.oldest and request.body then
             request.body=request.body:gsub("order=newest","order=oldest")
+        end
+        -- NewsBlur reads a single publisher's filters from the URL, but
+        -- reads the River page from the same form as its filters. RSS
+        -- Reader splits both requests across the URL and POST body.
+        if request and request.body and request.url:match("/reader/feed/%d+") then
+            local sep=request.url:find("?",1,true) and "&" or "?"
+            request.url=request.url..sep..request.body.."&limit=24"
+            if options.background then request.url=request.url.."&dashboard=1" end
+            request.method,request.body="GET",nil
+        elseif request and request.body and request.url:find("/reader/river_stories",1,true) then
+            local page=request.url:match("[?&]page=(%d+)")
+            if page then request.body=request.body.."&page="..page end
         end
         local ok,data=client:authorizedRequest(request)
         -- A signed-out or malformed response must not become an empty unread
@@ -35,6 +48,7 @@ function Images.fetchStories(client,id,options)
             return false,"parse"
         end
         if ok and type(data)=="table" and type(data.stories)=="table" then
+            hasMore=data.has_more
             for _,entry in ipairs(data.stories) do
                 if entry.story_hash then
                     metadata[entry.story_hash]={secure=entry.secure_image_urls,original=entry.image_urls,
@@ -50,6 +64,8 @@ function Images.fetchStories(client,id,options)
         return true,{limited=true,stories={},more_stories=false}
     end
     if ok then
+        -- RSS Reader's fallback chain drops an explicit false.
+        if type(hasMore)=="boolean" then result.more_stories=hasMore end
         if limited then result.limited,result.more_stories=true,false end
         for _,story in ipairs(result.stories or {}) do
             story._roomImages=metadata[story.story_hash]

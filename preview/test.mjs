@@ -1387,6 +1387,15 @@ local original=client.fetchStories
 local river="__newsblur_all_unread__"
 local calls={}
 local restricted=false
+local checking=false
+local warmed=0
+local cache=require("readingroom_cache")
+cache.forService=function(_,service)if service=="newsblur" then return {dir=".",sha=function()return "sample"end} end end
+cache.warm=function()
+    assert(calls["2"] and #news.state.stories==30)
+    warmed=warmed+1
+end
+cache.trim=function()end
 client.read={}
 function client:buildTree()
     local nodes={}
@@ -1408,7 +1417,11 @@ function client:fetchStories(id,opts)
         if data.message then return false,"Premium required" end
         return ok,data
     end
-    if restricted and id=="2" then return false,"Premium required" end
+    if checking and id=="2" and opts.page==1 then
+        assert(#news.state.stories>=10 and warmed==0)
+        assert(offline.status(owner):find("Feeds"))
+    end
+    if restricted and id=="1" then return false,restricted end
     return original(self,id,opts)
 end
 news:refresh()
@@ -1416,18 +1429,69 @@ news:loadFeed(river,"unread")
 assert(news.state.limited and not news.state.more and news.state.stories[1].story_title=="Live")
 news:refresh()
 assert(news.state.id==river and news.state.limited)
+assert(news.state.feeds[river].count==30 and news.state.feeds["4"].count==0)
+checking=true
 calls={}
 offline.auto(owner,true)
 local saved=offline.snapshot(owner,"newsblur")
-assert(#saved.stories==30 and saved.updated and #news.state.stories==30)
-assert(calls[river]==1 and calls["1"]==2 and calls["2"]==2 and not calls["3"] and not calls["4"])
+assert(#saved.stories==30 and saved.updated and #news.state.stories==30 and warmed==30)
+checking=false
+news:page(false,1)
+local anchor=news.state.stories[11]
+anchor.read,anchor._roomUnread=true,false
+offline.auto(owner,true)
+assert(news.state.rightPage==2 and news.state.stories[11]==anchor and anchor.read)
+local overlay={}
+local ui=m["ui/uimanager"]
+ui:show(overlay)
+local revision=news.state.revision
+offline.auto(owner,true)
+assert(news.state.revision==revision)
+ui:close(overlay)
+dispatch("draw")
+assert(news.state.revision==client._roomRevision and news.state.stories[11]==anchor)
+assert(calls[river]==3 and calls["1"]==6 and calls["2"]==6 and not calls["3"] and not calls["4"])
 assert(not owner.offlineErrors.newsblur and news.state.stories[1].story_title=="Live")
 news:loadFeed("2","unread")
 assert(#news.state.stories==10 and news.state.more and not news.state.limited)
 news:refresh()
 assert(news.state.id=="2" and #news.state.stories==10)
-restricted=true
-offline.auto(owner,true)
-assert(#offline.snapshot(owner,"newsblur").stories==30 and owner.offlineErrors.newsblur)
+cache.warm=function()end
+for _,err in ipairs({"HTTP 404","Premium required"}) do
+    restricted=err
+    calls={}
+    offline.auto(owner,true)
+    assert(calls["1"]==1 and calls["2"]==2)
+    assert(#offline.snapshot(owner,"newsblur").stories==30 and owner.offlineErrors.newsblur)
+end
 `, 'Limited combined feed and normal publisher sync')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5})
 console.log('Passed limited combined feed, publisher refresh, pagination and offline retention')
+
+// Emulate RSS Reader's split URL and form, including its loss of false flags.
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+start(nil,host,1000,1330,"news")
+local images=require("readingroom_images")
+local mock={}
+function mock:fetchStories(id)
+    local river=id=="__newsblur_all_unread__"
+    local ok,data=self:authorizedRequest{method="POST",body="read_filter=unread&order=newest&include_story_content=1",
+        url=(river and "/reader/river_stories" or "/reader/feed/7").."?page=2"}
+    return ok,{stories=data.stories,more_stories=data.has_more or nil}
+end
+function mock:authorizedRequest(req)
+    if req.url:find("river_stories") then
+        assert(req.method=="POST" and req.body:find("page=2") and req.body:find("feeds=7"))
+    else
+        assert(req.method=="GET" and not req.body)
+        for _,param in ipairs({"page=2","order=oldest","read_filter=unread","include_story_content=1","dashboard=1"}) do
+            assert(req.url:find(param,1,true))
+        end
+    end
+    return true,{stories={{story_hash="7:abc"}},has_more=false}
+end
+local ok,page=images.fetchStories(mock,"7",{oldest=true,background=true})
+assert(ok and page.more_stories==false)
+assert(images.fetchStories(mock,"__newsblur_all_unread__",{publishers={["7"]=true}}))
+`, 'NewsBlur request parameters')({notice:assert.fail})
+console.log('Passed publisher query, River form and last-page handling')
