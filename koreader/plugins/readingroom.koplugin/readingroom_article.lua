@@ -28,14 +28,14 @@ local boldSetting="readingroom_news_bold"
 local extraRows=78*math.floor((#families-1)/3)
 local typeHeight=346+extraRows
 local barHeight=74
+local titleHeight=44
 local sequence=0
 local css=[[
 @page { margin: 0; }
 body { margin:0; padding:0; text-align:left; color:#111; }
 h1 { font-family:sans-serif; font-size:1.46em; line-height:1.13; margin:.24em 0 .4em; }
 h2,h3,h4,h5,h6 { font-size:1.12em; line-height:1.24; margin:.9em 0 .3em; }
-.source { font:bold .77em sans-serif; color:#222; }
-.byline { font: .72em sans-serif; color:#444; padding-bottom:.85em; margin-bottom:1.1em; border-bottom:1px solid #888; }
+.byline { font: .72em sans-serif; color:#444; margin-bottom:.8em; }
 p { margin:0 0 .72em; }
 a { color:#111; text-decoration:underline; }
 h1 a { text-decoration:none; }
@@ -115,13 +115,11 @@ function Reader:init()
     local author=type(self.story.author)=="string" and self.story.author or ""
     local byline=escape(author)
     if t then byline=byline..(byline~="" and " &nbsp;·&nbsp; " or "")..os.date("%d %B %Y",t) end
-    local title=escape(self.story.story_title or self.story.title or "Untitled")
-    if self.link then
-        title='<a href="'..self.link:gsub("&","&amp;")..'">'..title..' ↗</a>'
-    end
-    self.header='<div class="source">'..escape(self.publisher)..'</div><h1>'..
-        title..'</h1><div class="byline">'..
-        (byline~="" and byline or (self.browser.section=="instapaper" and "Instapaper" or self.browser.section=="newsblur" and "NewsBlur" or ""))..'</div>'
+    self.headline=util.htmlEntitiesToUtf8(tostring(self.story.story_title or self.story.title or "")):gsub("%s+"," ")
+    if not self.headline:find("%S") then self.headline="Untitled" end
+    self.publisher=util.htmlEntitiesToUtf8(tostring(self.publisher or self.story.source or ""))
+    self.titleHeight=titleHeight
+    self.header=byline~="" and '<div class="byline">'..byline..'</div>' or ""
 end
 
 function Reader:layout(mode,font)
@@ -148,7 +146,7 @@ function Reader:layout(mode,font)
         body=part.count>0 and "<p>This story contains images only.</p>" or
             self.browser.section=="instapaper" and "<p>Instapaper returned no readable text.</p>" or "<p>No feed text. Tap the document icon for full text.</p>"
     end
-    local top=round(34*self.scale)
+    local top=round((titleHeight+10)*self.scale)
     local bottom=barHeight+20
     local box=Html:new{dialog=self,dimen=Geom:new{x=0,y=0,w=self.dimen.w-2*margin,
         h=self.dimen.h-top-round(bottom*self.scale)}}
@@ -354,8 +352,25 @@ end
 function Reader:close()
     if UI:isWidgetShown(self) then UI:close(self,"ui") end
 end
+
+-- Refresh only the clock area at minute boundaries. Never repaginate the story.
+function Reader:startClock()
+    if not UI.scheduleIn or not UI.unschedule then return end
+    self.tick=function()
+        if self.closed then return end
+        if UI:getTopmostVisibleWidget()==self then
+            local width=round(76*self.scale)
+            UI:setDirty(self,"ui",Geom:new{x=self.dimen.w-self.margin-width,y=0,
+                w=width+1,h=round(titleHeight*self.scale)})
+        end
+        UI:scheduleIn(60-os.time()%60,self.tick)
+    end
+    UI:scheduleIn(60-os.time()%60,self.tick)
+end
+
 function Reader:onCloseWidget()
     self.closed=true
+    if self.tick then UI:unschedule(self.tick) end
     if self.moved then pcall(Tools.position,self,true) end
     if self.moved and self.browser.saveProgress then
         self.browser.owner:attempt(function() self.browser:saveProgress(self.story) end)
@@ -507,6 +522,10 @@ function Reader:onGesture(g)
         elseif g.ges=="hold" and self.browser.section=="newsblur" and self.link then
             require("readingroom_links").menu(self,self.link,true)
         elseif g.ges=="tap" then
+            if y<titleHeight then
+                if self.link then return require("readingroom_links").menu(self,self.link) end
+                return notice(self.headline)
+            end
             local part=self.parts[self.mode]
             if (part.links or self.link or part.loaded>0) and self.box.getLinkByPosition then
                 local ok,hit=pcall(self.box.getLinkByPosition,self.box,{x=g.pos.x-self.margin,y=g.pos.y-self.top})
@@ -536,9 +555,16 @@ function Reader:draw(bb)
     rect(0,0,w,h,white)
     Weight.apply(box,self.bold)
     box:paintTo(bb,self.margin,self.top)
+    local inset=self.margin/self.scale
+    local span=w-2*inset
+    local y=titleHeight/2+2
+    text(os.date("%H:%M"),"cfont",21,w-inset,y,72,"right")
+    local publisherWidth=text(self.publisher,"cfont",20,w-inset-88,y,span*.28,"right",gray)
+    text(self.headline..(self.link and " ↗" or ""),"tfont",21,inset,y,span-publisherWidth-112)
+    local bar,cy=self.bar,h-barHeight/2
+    text(box.page_number.." / "..box.page_count,"cfont",23,w*bar.page,cy,w*.145,"center",gray)
     if self.immersive then return end
     if self.options then self:drawOptions(bb,text) end
-    local bar,cy=self.bar,h-barHeight/2
     rect(0,h-barHeight,w,2,light)
     icon("chevron.left",w*bar.back,cy,43)
     if bar.save then
@@ -562,7 +588,6 @@ function Reader:draw(bb)
     end
     icon("text",w*bar.type,cy,45)
     if self.options then rect(w*bar.type-30,h-barHeight,60,5,black) end
-    text(box.page_number.." / "..box.page_count,"cfont",23,w*bar.page,cy,w*.145,"center",gray)
     if self.busy then rect(w*bar.page-14,cy+24,28,3,black) end
 end
 
@@ -582,6 +607,7 @@ function Reader.open(browser,story,publisher,painter,index,previous)
     if not cached and not view:layout("feed",view.font) then return false end
     if previous then previous:close() end
     UI:show(view,"ui")
+    view:startClock()
     view:preload()
     UI:nextTick(function()
         if view.closed then return end

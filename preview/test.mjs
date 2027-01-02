@@ -5,10 +5,11 @@ import {source, modules} from './source.mjs'
 const boot = fengari.load(source(), 'reading-room')
 for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   let labels, content, size, page, hasPicture, styles, icons, menu
-  let layouts=0,weight
+  let layouts=0,weight,headline,publication
   const host = {
     measure: (text,face,sz,limit) => Math.min(text.length*sz*.53,limit ?? width),
     text: text => labels.push(text),
+    headline(title,publisher){headline=title;publication=publisher},
     rect(x,y,w,h) {
       assert(x>=0 && y>=0 && x+w<=width+1 && y+h<=height+1)
     },
@@ -70,6 +71,10 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   tap(col-113,112)
   publisher(2)
   assert.equal(tap(w-90,200),'article')
+  assert.equal(headline,'The return of the night train')
+  assert.equal(publication,'The City Desk')
+  assert(labels.includes(publication) && labels.some(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))
+  assert(!content.includes(headline))
   assert(hasPicture && !content.includes('Breakfast at the border'))
   assert(icons.includes('./icons/article.svg'))
   assert(icons.includes('./icons/more.svg') && !icons.includes('./instapaper.png'))
@@ -88,6 +93,11 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   send('swipe',500,300,'west')
   assert.equal(page,2)
   const originalLayouts=layouts
+  tap(.5*w,h/2)
+  assert(!icons.length && labels.includes('2 / 3') && labels.includes('The City Desk'))
+  assert(labels.includes(headline+' ↗') && labels.some(t=>/^\d\d:\d\d$/.test(t)))
+  tap(.5*w,h/2)
+  assert.equal(layouts,originalLayouts)
   const start=Math.max(44,w*.35-450)+174,span=698/3,firstRow=h-382
   const popup=()=>tap(w*.315,h-46)
   popup()
@@ -131,7 +141,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   storyStep(-1)
   assert.equal(content,first)
   assert.equal(storyStep(1),'full')
-  assert(content.includes('What makes a library'))
+  assert(headline.includes('What makes a library'))
   assert(styles.includes('font-family:monospace;') && size>before && weight===3)
   storyStep(-1)
   assert.equal(content,first)
@@ -140,12 +150,12 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
     assert.equal(storyStep(1),'full')
     assert.notEqual(content,old)
   }
-  assert(content.includes('oldest bridge'))
+  assert(headline.includes('oldest bridge'))
   const last=content
   storyStep(1)
   assert.equal(content,last)
   storyStep(-1)
-  assert(content.includes('art of repairing'))
+  assert(headline.includes('art of repairing'))
   assert.equal(tap(.07*w,h-46),'news')
   assert(labels.includes(Math.ceil(14/Math.floor(body/108))+' / '+Math.ceil(15/Math.floor(body/108))))
   assert.equal(tap(45,45),'news')
@@ -163,6 +173,8 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   collection(0)
   assert(labels.includes('2 min') && !labels.some(t=>t.includes('A sleeper service')))
   assert.equal(tap(w-90,145),'saved')
+  assert.equal(publication,'waypoints.example')
+  assert.equal(headline,'The return of the night train')
   assert(hasPicture && content.includes('Breakfast at the border') && !content.includes('<title>'))
   assert(!['chevron.first','chevron.last','more'].some(name=>icons.includes('./icons/'+name+'.svg')))
   assert(['star.empty','delete','archive'].every(name=>icons.includes('./icons/'+name+'.svg')))
@@ -178,9 +190,9 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   tap(w*.6,h/2)
   assert.equal(page,2)
   send('adjacent',1)
-  assert(content.includes('library feel') && page===2)
+  assert(headline.includes('library feel') && page===2)
   send('adjacent',-1)
-  assert(content.includes('night train') && page===2)
+  assert(headline.includes('night train') && page===2)
   assert.equal(tap(w*.07,h-46),'instapaper')
   assert.equal(tap(w*.34,40),'news')
   tap(45,45)
@@ -204,7 +216,7 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   collection(2)
   assert(labels.includes('The return of the night train'))
   assert.equal(tap(w-90,145),'saved')
-  assert(content.includes('night train'))
+  assert(headline.includes('night train'))
   assert.equal(tap(w*.925,h-46),'saved')
   tap(w*.74,h-46)
   assert.deepEqual(menu,['Cancel','Delete'])
@@ -221,11 +233,11 @@ for (const [width,height] of [[1264,1680],[1680,1264],[758,1024]]) {
   const rows=Math.floor(body/108)
   for(let i=0;i<Math.floor(9/rows);i++)fresh('swipe',width*.8,height*.5,'west')
   fresh('tap',width*.8,(148+(9%rows+.5)*body/rows)*scale)
-  assert(content.includes('very slow walk'))
+  assert(headline.includes('very slow walk'))
   fresh('tap',width-60*scale,height-38*scale)
-  assert(content.includes('How to move a museum'))
+  assert(headline.includes('How to move a museum'))
   fresh('tap',width*.755,height-38*scale)
-  assert(content.includes('very slow walk'))
+  assert(headline.includes('very slow walk'))
   console.log('Passed',width,height)
 }
 
@@ -482,9 +494,9 @@ console.log('Passed offline fallback, reconnect, automatic images and retry')
 
 // Actions cross the Lua / browser boundary. These tests never contact a service.
 {
-  let menu,html,link,browserUrl,notes=[]
+  let menu,html,link,browserUrl,title,notes=[]
   const app=boot({
-    autoDownload:true,openBrowser:url=>{browserUrl=url;return true},
+    headline:text=>title=text,autoDownload:true,openBrowser:url=>{browserUrl=url;return true},
     measure:()=>30,text(){},rect(){},icon(){},page(){},linkAt:()=>link,
     notice:t=>notes.push(t),dialog:(_,labels)=>menu=labels.split('\n'),
     layout:body=>{ html=body; return 1 }
@@ -498,8 +510,8 @@ console.log('Passed offline fallback, reconnect, automatic images and retry')
   app('paint')
   app('article')
   link='https://example.invalid/1:1'
-  assert(html.includes('href="'+link+'"') && html.includes('↗'),html.slice(0,350))
-  tap(540,350)
+  assert.equal(title,'The return of the night train')
+  tap(245,22)
   choose('Open in browser')
   assert.equal(browserUrl,link)
   tap(650,1290)
@@ -514,7 +526,7 @@ console.log('Passed offline fallback, reconnect, automatic images and retry')
   choose('Read here')
   assert(html.includes('reaches the coast'))
   tap(70,1280)
-  assert(html.includes('night train'))
+  assert(title.includes('night train'))
   tap(540,350)
   choose('Save to Instapaper')
   assert(notes.includes('Saved to Instapaper.'))
@@ -533,7 +545,7 @@ console.log('Passed offline fallback, reconnect, automatic images and retry')
     choose(name+' ·')
     const first=menu[0]
     choose(first)
-    assert(html.includes(first))
+    assert.equal(title,first)
     tap(70,1280)
     choose('Back')
     app('back')
@@ -933,7 +945,7 @@ plugin.oauth_token="another-account"
 assert(not offline.instapaperBody(owner,3) and not offline.instapaperItems(owner))
 `, 'instapaper-offline')({
   measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,
-  layout:html=>html.includes('The return of the night train')&&!html.includes('src="rail.svg"')?1:5,
+  layout:html=>html.includes('departure board')&&!html.includes('src="rail.svg"')?1:5,
 })
 
 fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
@@ -1251,3 +1263,113 @@ owner.downloads={newsblur={phase="Saving",count=5}}
 assert(offline.status(owner)=="Saving · 5")
 `, 'List metadata, home lighting and restart')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5})
 console.log('Passed list metadata, home lighting and restart')
+
+// Capture only stage, outcome, HTTP status and timing, even if the server
+// includes an account-specific response body in the plugin's error.
+{
+  const notices=[], logs=[]
+  fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local ui=m["ui/uimanager"]
+local news=ui:getTopmostVisibleWidget()
+local client=news.client
+local tree,stories=client.buildTree,client.fetchStories
+m.logger.info=function(...)host:log(table.concat({...}," "))end
+local old=news.state
+local calls=0
+function client:buildTree()
+    calls=calls+1
+    return false,"NewsBlur request failed (HTTP 429 - PRIVATE_RESPONSE)"
+end
+news:refresh()
+assert(news.state==old and calls==1 and not news.updating)
+calls=0
+function client:buildTree(...)
+    calls=calls+1
+    if calls==1 then return false,"HTTP wantread" end
+    return tree(self,...)
+end
+news:refresh()
+assert(news.state~=old and calls==2)
+old=news.state
+client.buildTree=tree
+function client:fetchStories()return false,"HTTP 503 - PRIVATE_RESPONSE" end
+news:refresh()
+assert(news.state==old)
+client.fetchStories=stories
+client.cookie,client.last_login="stale",os.time()
+function client:buildTree(...)
+    if self.cookie then return false,"HTTP 401 - PRIVATE_RESPONSE" end
+    self.cookie="fresh"
+    return tree(self,...)
+end
+news:refresh()
+assert(client.cookie=="fresh" and news.state~=old)
+client.buildTree=tree
+local images=require("readingroom_images")
+local mock={fetchStories=function(self)return self:authorizedRequest({})end}
+for _,response in ipairs({{authenticated=false,stories={}},{code=-1},{}}) do
+    function mock:authorizedRequest()return true,response end
+    assert(not images.fetchStories(mock,"1",{}))
+end
+function mock:authorizedRequest()return true,{stories={}} end
+assert(images.fetchStories(mock,"1",{}))
+-- Model isolated worker memory. Only the result is shared with the parent.
+m.readingroom_news_request=nil
+local workers={}
+local proxy={}
+m.readingroom_job=function(work,finish)
+    table.insert(workers,function()
+        local cookie,login=proxy.cookie,proxy.last_login
+        local ok,result=work()
+        proxy.cookie,proxy.last_login=cookie,login
+        finish(ok,result)
+    end)
+end
+local request=require("readingroom_news_request")
+local logins,results=0,0
+local function work()
+    if not proxy.cookie then
+        proxy.cookie,proxy.last_login="PRIVATE_RESPONSE",os.time()
+        logins=logins+1
+    end
+    return true,{}
+end
+local function done(ok)assert(ok);results=results+1 end
+request.read(proxy,"refresh",work,done)
+request.read(proxy,"downloads",work,done)
+assert(#workers==1)
+table.remove(workers,1)()
+table.remove(workers,1)()
+assert(logins==1 and results==2 and not proxy._roomLogin)
+`, 'NewsBlur refresh and session reuse')({measure:()=>30,text(){},rect(){},icon(){},page(){},layout:()=>3,
+    notice:t=>notices.push(t),log:t=>logs.push(t)})
+  assert.equal(notices.length,2)
+  assert.match(notices[0],/limiting requests/)
+  assert.match(notices[1],/temporarily unavailable/)
+  assert(logs.some(s=>s.includes('publishers limited 429')))
+  assert(logs.some(s=>s.includes('headlines server 503')&&s.includes('retry')))
+  assert(![...logs,...notices].some(s=>/PRIVATE_RESPONSE|Wi-Fi|Offline/.test(s)))
+  console.log('Passed NewsBlur refresh, session reuse, retry, error privacy and cached list retention')
+}
+
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local ui=package.loaded["ui/uimanager"]
+local scheduled,dirty
+function ui:scheduleIn(delay,fn)assert(delay>0 and delay<=60);scheduled=fn end
+function ui:unschedule(fn)assert(fn==scheduled);scheduled=nil end
+function ui:setDirty(_,_,region)dirty=region end
+dispatch(nil,"article")
+local reader=ui:getTopmostVisibleWidget()
+local box=reader.box
+dispatch(nil,"tap",500,600)
+scheduled()
+assert(reader.immersive and dirty.w<100 and dirty.h<=44 and reader.box==box)
+dispatch(nil,"back")
+assert(not scheduled)
+`, 'Clock redraw and cleanup')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5})
+console.log('Passed clock refresh area, page retention and timer cleanup')

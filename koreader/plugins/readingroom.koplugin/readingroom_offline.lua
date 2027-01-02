@@ -175,7 +175,7 @@ end
 local function list(client,news,cursor)
     if news then
         local ok,data=require("readingroom_images").fetchStories(client,"__newsblur_all_unread__",{read_filter="unread",page=cursor})
-        if not ok or type(data)~="table" or type(data.stories)~="table" then return false end
+        if not ok or type(data)~="table" or type(data.stories)~="table" then return false,data end
         local more=data.more_stories
         return true,{items=data.stories,next=#data.stories>0 and more~=false and tonumber(more)~=0 and cursor+1}
     end
@@ -311,15 +311,20 @@ local function start(owner,service,auto,force)
         end
         return true
     end
-    local function run(work,done)
+    local function run(work,done,readingList)
         if not active() then return end
         if Network.isConnected and not Network:isConnected() then return stop("Offline. Reconnect to finish.") end
-        job(work,function(ok,result)
+        local function finish(ok,result)
             if not active() then return end
-            if not ok or not result then return stop("Download interrupted. Try again later.") end
+            if not ok or not result then
+                if readingList and news then return stop(require("readingroom_news_request").message(result)) end
+                return stop("Download interrupted. Try again later.")
+            end
             local success=pcall(done,result)
             if not success then stop("Couldn’t update "..names[service].." downloads.") end
-        end)
+        end
+        if news and readingList then require("readingroom_news_request").read(client,"downloads",work,finish)
+        else job(work,finish) end
     end
     local function pictures(items,index,done)
         if not items[index] then return done() end
@@ -440,7 +445,7 @@ local function start(owner,service,auto,force)
         end
         chunk()
     end
-    page=function(cursor) run(function()return list(api,news,cursor)end,process) end
+    page=function(cursor) run(function()return list(api,news,cursor)end,process,true) end
     if not auto then notice("Saving unread "..names[service].." articles…") end
     page(news and 1 or 0)
 end

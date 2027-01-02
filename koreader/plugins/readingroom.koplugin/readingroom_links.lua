@@ -158,6 +158,7 @@ function Links.menu(reader,target,current)
     table.insert(rows,{"Cancel"})
     local label=link:match("^[^?#]+") or link
     if #label>96 then label=require("util").fixUtf8(label:sub(1,93),"").."…" end
+    if link==reader.link and reader.headline then label=reader.headline.."\n"..label end
     owner:choices(label,rows)
 end
 return Links

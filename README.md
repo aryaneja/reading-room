@@ -50,7 +50,7 @@ In **Aa**, tap or drag a brightness or warmth bar, or use **−** and **+** for 
 
 Lists show a site icon or initial, publisher, headline and publication age when available. Instapaper uses the date saved if it lacks a publication date. Reading times assume 220 words per minute. A short feed excerpt can underestimate the full article. Instapaper estimates use supplied word counts or downloaded text. With automatic downloads on, visible entries still missing a count can fetch text in the background without opening the article. No estimate appears if readable text and counts are both unavailable. Archiving and deleting update the cached list in place.
 
-Tap the centre of an article to hide or restore the toolbar without repaginating. Tap the page count to jump to a heading, the beginning or end, or open an image. Tap an unlinked image for KOReader’s zoom and pan viewer. Links on images keep their original destination.
+A single line above the text shows the headline, publisher and local 24-hour time. Tap the strip for the full title and original link options. Tap the centre of an article to hide or restore the bottom controls without repaginating. The top strip and page numbers stay visible. With controls visible, tap the page count to jump to a heading, the beginning or end, or open an image. Tap an unlinked image for KOReader’s zoom and pan viewer. Links on images keep their original destination.
 
 Tap **Aa → Layout** (beside the font size) to adjust margins, paragraph spacing and alignment. The toolbar shows just the current and total page numbers for progress. NewsBlur retains the last 100 article positions on this device. Reopen the same story in **All** to resume it. Instapaper uses its synced positions.
 
@@ -82,6 +82,12 @@ Tap a **headline marked ↗** inside an article to open the destination supplied
 - **Read here** extracts readable content from ordinary HTML. Tap Back to return. Images load automatically while connected, including YouTube posters from `i.ytimg.com`.
 - **Save to Instapaper** sends the destination to your account.
 - **Kindle browser (exits KOReader)** closes your session and asks the Kindle to open the page. This requires the updated `documents/ReadingRoom.sh` Library shortcut and depends on firmware support. Reading Room never switches to it automatically.
+
+### Troubleshooting NewsBlur refresh
+
+Reading Room keeps the current list visible while it fetches subscriptions and headlines. It retries a transient read failure once and can renew an expired session. A rate limit means you should wait before refreshing. An authentication error means you should check your NewsBlur account in RSS Reader.
+
+If refresh still fails, note the time, exit KOReader and connect the Kindle by USB. Look in `koreader/crash.log` for **Reading Room NewsBlur**. These lines record the operation, result category, HTTP status when available, elapsed seconds and attempt. Other log entries can contain personal information. Share only the relevant diagnostic lines and keep the complete log private.
 
 ## Offline reading
 
@@ -119,7 +125,7 @@ npm run preview
 The preview runs the plugin's Lua interface against fictional feeds and saved articles. It works offline after the build and never connects to your accounts. Select **Article** to try a sample video preview and timetable. The illustration and video destination are simulated locally. **← / →** turn pages, **Shift + ← / →** switch articles and **Esc** goes back.
 
 - `npm run watch` rebuilds on changes. Refresh the browser to see them.
-- `npm test` checks navigation, typography, caching, saved preferences and image handling with simulated responses.
+- `npm test` checks navigation, typography, caching, saved preferences, the clock, image handling and NewsBlur refresh failures with simulated responses.
 - `npm run build` creates `dist/Reading Room.html` without opening it.
 
 The shared interface lives in [the KOReader plugin](koreader/plugins/readingroom.koplugin/). The [preview](preview/) supplies the sample data, browser renderer and tests. Check e-ink refresh, network access and sync on a real device.

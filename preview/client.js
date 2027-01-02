@@ -159,6 +159,9 @@ const host={
     }
     ctx.restore()
   },
+  headline(title,publisher,height){
+    controls.push({hint:title+' · '+publisher,x:canvas.width/2,y:height/2,size:height,width:canvas.width})
+  },
   search(){return window.prompt('Search downloaded articles') || ''},
   locate(title){
     for(const heading of column.querySelectorAll('h1,h2,h3,h4,h5,h6')){
@@ -206,7 +209,7 @@ const host={
     style.textContent=css.replace(/\bbody\s*\{/g,'.article {')
       .replaceAll('font-family:serif;', 'font-family:rrserif,serif;')
       .replaceAll('font-family:sans-serif;', 'font-family:rrsans,sans-serif;')+
-      '.article{column-fill:auto;column-gap:0;overflow-wrap:anywhere}.source,.byline,figcaption,small{font-family:rrsans,sans-serif}'
+      '.article{column-fill:auto;column-gap:0;overflow-wrap:anywhere}.byline,figcaption,small{font-family:rrsans,sans-serif}'
     column=document.createElement('div')
     column.className='article'
     Object.assign(column.style,{width:w+'px',height:h+'px',fontSize:fontSize+'px',columnWidth:w+'px'})
@@ -263,7 +266,8 @@ function run(action,...args){
           page.offsetTop+(r.top-bounds.top)/scale,r.width/scale,r.height/scale)
       }
       for(const c of controls.sort((a,b)=>a.x-b.x)){
-        target(c.hint,c.x-c.size/2,c.y-c.size/2,c.size,c.size)
+        const width=c.width||c.size
+        target(c.hint,c.x-width/2,c.y-c.size/2,width,c.size)
       }
     }
     if(!choices.hidden)choices.querySelector('button')?.focus({preventScroll:true})
@@ -293,7 +297,7 @@ function point(e){
 paper.onpointermove=e=>{
   if(e.pointerType!=='mouse')return
   const [x,y]=point(e)
-  paper.title=controls.find(c=>Math.abs(c.x-x)<c.size && Math.abs(c.y-y)<c.size)?.hint||''
+  paper.title=controls.find(c=>Math.abs(c.x-x)<(c.width||c.size)/2 && Math.abs(c.y-y)<c.size/2)?.hint||''
 }
 let pressedAt
 paper.oncontextmenu=e=>e.preventDefault()
@@ -335,6 +339,11 @@ async function boot(){
     ...['400','700'].flatMap(weight=>['rrsans','rrserif'].map(face=>document.fonts.load(weight+' 24px '+face)))
   ])
   reset(location.hash.slice(1)||'news')
+  function refreshClock(){
+    if(!document.hidden && choices.hidden && !start && paintingPage && !targets.contains(document.activeElement))run('paint')
+    setTimeout(refreshClock,60050-Date.now()%60000)
+  }
+  setTimeout(refreshClock,60050-Date.now()%60000)
   if(!inline && location.hash==='#full') location.hash='article'
   scene.onchange=()=>{
     const view=scene.value

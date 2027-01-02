@@ -20,6 +20,13 @@ function Images.fetchStories(client,id,options)
             request.body=request.body:gsub("order=newest","order=oldest")
         end
         local ok,data=client:authorizedRequest(request)
+        -- A signed-out or malformed response must not become an empty unread
+        -- list. A completed empty scan would discard all downloaded stories.
+        if ok and type(data)=="table" and data.authenticated==false then return false,"signed out" end
+        if ok and (type(data)~="table" or type(data.stories)~="table") then
+            if type(data)=="table" and tostring(data.message):lower():find("premium") then return false,"premium" end
+            return false,"parse"
+        end
         if ok and type(data)=="table" and type(data.stories)=="table" then
             for _,entry in ipairs(data.stories) do
                 if entry.story_hash then

@@ -102,6 +102,7 @@ function View.painter(bb,scale,wraps,path)
             local offset=align=="right" and dims.w or align=="center" and round(dims.w/2) or 0
             label:paintTo(bb,px(x)-offset,px(cy)-round(dims.h/2))
             label:free()
+            return dims.w/scale
         end
         local key=wrap and (font..":"..size..":"..width..":"..value)
         local cut=key and wraps[key]
@@ -126,7 +127,7 @@ function View.painter(bb,scale,wraps,path)
                 return
             end
         end
-        line(value,y)
+        return line(value,y)
     end
     local function icon(name,x,y,size,dim,file)
         local widget=Icon:new{file=file or path.."/icons/"..name..".svg",width=px(size),height=px(size),dim=dim}

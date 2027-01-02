@@ -10,7 +10,7 @@ local utils = require("rssreader_menu_utils")
 local sync = require("rssreader_offline_sync")
 local logger = require("logger")
 
-local Network=require("ui/network/manager")
+local Request=require("readingroom_news_request")
 local Queue=require("readingroom_queue")
 local Offline=require("readingroom_offline")
 local Browser = View:extend{section="newsblur"}
@@ -234,55 +234,10 @@ function Browser:readChanged(story)
     self:invalidate()
 end
 
-function Browser:online(label, action)
-    self.request = (self.request or 0)+1
-    local ticket = self.request
-    View.connected(function()
-        if not UI:isWidgetShown(self) or ticket ~= self.request then return end
-        self.loading = label
-        self:invalidate()
-        UI:forceRePaint()
-        local ok, err = pcall(action)
-        self.loading = nil
-        if not ok then
-            logger.warn("Reading Room: request failed",err)
-            notify("Couldn’t load NewsBlur. Try refreshing.")
-        end
-        self:invalidate()
-    end)
-end
-
--- Keep the publisher list usable if fetching a particular feed fails.
 function Browser:refresh()
-    if Queue.offline() and self.state and self.state.downloads then
-        return View.connected(function() self:onNetworkConnected() end)
-    end
     local function reload()
-        self:online("Updating publishers…",function()
-            local ok, tree = self.client:buildTree(true)
-            if not ok then return notify("Could not update subscriptions. Check Wi-Fi and refresh.") end
-            local roots, feeds, order = indexTree(tree)
-            Offline.savePublishers(self.owner,self.client,roots)
-            local old = self.state
-            local first = old and feeds[old.id]
-            if not first or (self.unreadSources and first.count==0 and first.id~=aggregate) then
-                first=nil
-                for _,feed in ipairs(order) do
-                    if feed.count > 0 then first=feed; break end
-                end
-                first = first or (self.unreadSources and order[1] and feeds[aggregate]) or order[1]
-            end
-            local s = {cache={},updated=os.time(),roots=roots, feeds=feeds, stories={}, leftPage=1, rightPage=1,
-                collapsed=old and old.collapsed or {}, id=first and first.id}
-            self.state = s
-            self.client._roomState=s
-            self.wraps={}
-            self:revealSelection()
-            if first then
-                local filter = (first.count > 0 or self.unreadSources) and "unread" or "all"
-                if old and old.id==first.id then filter=old.filter end
-                self:loadFeed(first.id,filter)
-            end
+        View.connected(function()
+            if UI:isWidgetShown(self) then self:refreshData(true) end
         end)
     end
     if sync.shouldSyncBeforeOpen(self.account.name) then
@@ -373,7 +328,7 @@ function Browser:fetchBatch(advance,reader)
     local function start()
         if not current() then return end
         self.busy=true
-        runJob(function()
+        Request.read(self.client,"stories",function()
             return Images.fetchStories(self.client,id,{read_filter=filter,page=page,publishers=publishers,oldest=oldest})
         end,function(ok,result)
             self.busy=nil
@@ -393,8 +348,7 @@ function Browser:fetchBatch(advance,reader)
                 if not ok or not result then
                     s.failed=true
                     self:invalidate()
-                    return notify(waiting and "Couldn’t load the next story."
-                        or "Couldn’t load stories. Check Wi-Fi and tap Retry.")
+                    return notify(Request.message(result))
                 end
                 s.failed=nil
                 local before=#s.stories
@@ -735,29 +689,60 @@ function Browser:paintTo(bb)
     end
 end
 
-function Browser:refreshSaved()
+-- Keep the current list until both the tree and the first page are ready.
+function Browser:refreshData(manual)
     local old=self.state
-    if not old or not old.downloads or self.updating then return end
-    local id,filter=old.id,old.filter
+    if not manual and (not old or not old.downloads) then return end
+    if self.updating then
+        if manual then self.loading="Updating publishers…";self:invalidate() end
+        return
+    end
+    local id,filter,page=old and old.id,old and old.filter,old and old.rightPage
     self.updating=true
-    runJob(function()
+    if manual then self.loading="Updating publishers…";self:invalidate() end
+    Request.read(self.client,"refresh",function()
         local ok,tree=self.client:buildTree(true)
-        if not ok then return false end
-        local roots,feeds=indexTree(tree)
+        if not ok then return false,tree,"publishers" end
+        local subscriptions=self.client.subscriptions_cache
+        if subscriptions and subscriptions.authenticated==false then return false,"signed out","publishers" end
+        if subscriptions and type(subscriptions.feeds)~="table" then return false,"parse","publishers" end
+        local roots,feeds,order=indexTree(tree)
         folders({roots=roots,feeds=feeds})
-        if not feeds[id] then return false end
-        local publishers=feeds[id].publishers
-        local target=(publishers or id==aggregate) and (filter=="all" and "__newsblur_all_feeds__" or aggregate) or id
-        local success,result=Images.fetchStories(self.client,target,{page=1,read_filter=filter,publishers=publishers,oldest=G_reader_settings:readSetting("readingroom_oldest_"..id)})
-        if not success or not result then return false end
-        return true,{roots=roots,feeds=feeds,result=result}
+        local first=feeds[id]
+        if not first or (self.unreadSources and first.count==0 and id~=aggregate) then
+            first=nil
+            for _,feed in ipairs(order) do
+                if feed.count>0 then first=feed;break end
+            end
+            first=first or (self.unreadSources and order[1] and feeds[aggregate]) or order[1]
+        end
+        local data={roots=roots,feeds=feeds,result={stories={}}}
+        if not first then return true,data end
+        data.id=first.id
+        data.filter=(id==first.id and filter) or ((first.count>0 or self.unreadSources) and "unread" or "all")
+        local target=first.id
+        if first.publishers or target==aggregate then
+            target=data.filter=="all" and "__newsblur_all_feeds__" or aggregate
+        end
+        local success,result=Images.fetchStories(self.client,target,{page=1,read_filter=data.filter,
+            publishers=first.publishers,oldest=G_reader_settings:readSetting("readingroom_oldest_"..first.id)})
+        if not success or not result then return false,result,"headlines" end
+        data.result=result
+        return true,data
     end,function(ok,data)
-        self.updating=nil
-        if ok and data then Offline.savePublishers(self.owner,self.client,data.roots) end
-        if not ok or self.state~=old or old.id~=id or old.filter~=filter or not data.feeds[id]
-            or old.rightPage~=1 or UI:getTopmostVisibleWidget()~=self then return end
+        local showError=self.loading~=nil
+        self.updating,self.loading=nil,nil
+        if not UI:isWidgetShown(self) then return end
+        self:invalidate()
+        if not ok then
+            if showError then notify(Request.message(data)) end
+            return
+        end
+        Offline.savePublishers(self.owner,self.client,data.roots)
+        if self.state~=old or (old and (old.id~=id or old.filter~=filter or old.rightPage~=page))
+            or (old and UI:getTopmostVisibleWidget()~=self) then return end
         local s={cache={},updated=os.time(),roots=data.roots,feeds=data.feeds,stories={},seen={},
-            leftPage=1,rightPage=1,collapsed={},id=id,filter=filter,apiPage=1}
+            leftPage=1,rightPage=1,collapsed=old and old.collapsed or {},id=data.id,filter=data.filter,apiPage=1}
         local function relink(nodes)
             for i,node in ipairs(nodes) do
                 if node.folder then relink(node.children) else nodes[i]=s.feeds[node.id] end
@@ -772,6 +757,7 @@ function Browser:refreshSaved()
         end
         s.batchSize=#s.stories
         s.more=s.batchSize>0 and data.result.more_stories~=false and data.result.more_stories~=0
+        self.pending=nil
         self.state,self.client._roomState=s,s
         self:revealSelection()
         self:invalidate()
@@ -791,7 +777,7 @@ function Browser:onNetworkDisconnected()
 end
 
 function Browser:onNetworkConnected()
-    if #Queue.pending(self.owner,"newsblur")==0 then self:refreshSaved() end
+    if #Queue.pending(self.owner,"newsblur")==0 then self:refreshData(false) end
 end
 
 function News.show(owner,account,state)

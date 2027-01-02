@@ -218,6 +218,9 @@ return function(_,action,x,y,direction,endX)
         w=stack[#stack-1]
     end
     w:paintTo(bb)
+    if w.box and not w.options and host.headline then
+        host:headline(w.headline,w.publisher,w.titleHeight*w.scale)
+    end
     if host.hit and not w.buttons then
         local items=w.options and w.controls or w.hits
         for _,hit in ipairs(items or {}) do
