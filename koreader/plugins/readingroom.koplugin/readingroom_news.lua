@@ -247,12 +247,55 @@ function Browser:refresh()
     end
 end
 
+-- Add locally saved unread articles to a limited River preview. Keep the
+-- live publisher tree so selecting a publisher still makes a normal request.
+local function includeDownloads(owner,s)
+    -- Rebuild the local portion after a scan so removed items cannot linger.
+    local live={}
+    for _,story in ipairs(s.stories) do
+        if not story.download then live[#live+1]=story end
+    end
+    s.stories,s.seen=live,{}
+    for _,story in ipairs(live) do
+        local key=utils.storyUniqueKey(story)
+        if key then s.seen[key]=true end
+    end
+    local saved=downloaded(owner)
+    if not saved then return end
+    s.file=saved.file
+    local group=s.feeds[s.id] and s.feeds[s.id].publishers
+    for _,story in ipairs(saved.stories) do
+        if s.id==aggregate or (group and group[story.story_feed_id]) then
+            utils.appendUniqueStory(s.stories,s.seen,story)
+        end
+    end
+    local oldest=G_reader_settings:readSetting("readingroom_oldest_"..s.id)
+    table.sort(s.stories,function(a,b)
+        local x,y=tonumber(a.timestamp) or 0,tonumber(b.timestamp) or 0
+        if x==y then return tostring(a.story_hash)<tostring(b.story_hash) end
+        if oldest then return x<y end
+        return x>y
+    end)
+end
+
+function Browser:onDownloadsReady()
+    local s=self.state
+    if not s then return end
+    for i=#s.cache,1,-1 do
+        if s.cache[i].limited then table.remove(s.cache,i) end
+    end
+    if s.limited and s.rightPage==1 and UI:getTopmostVisibleWidget()==self then
+        includeDownloads(self.owner,s)
+        self:invalidate()
+    end
+end
+
 -- Keep the eight most recent publisher/filter combinations. Never put
 -- the session, article text, or unread history on disk.
 local function remember(s)
     if not s.apiPage or s.apiPage<1 then return end
     local entry={id=s.id,filter=s.filter,stories=s.stories,seen=s.seen,apiPage=s.apiPage,
-        rightPage=s.rightPage,more=s.more,batchSize=s.batchSize,adjustPage=s.adjustPage}
+        rightPage=s.rightPage,more=s.more,batchSize=s.batchSize,adjustPage=s.adjustPage,limited=s.limited}
     table.insert(s.cache,1,entry)
     local bytes=0
     for i,list in ipairs(s.cache) do
@@ -285,7 +328,7 @@ function Browser:loadFeed(id,filter)
     remember(s)
     self.ticket=(self.ticket or 0)+1
     self.queued,self.waitingReader=nil,nil
-    s.batchSize,s.adjustPage=nil,nil
+    s.batchSize,s.adjustPage,s.limited=nil,nil,nil
     s.id,s.filter,s.failed=id,filter,nil
     s.stories,s.seen,s.apiPage,s.rightPage,s.more={}, {},0,1,true
     self.pending=nil
@@ -363,6 +406,10 @@ function Browser:fetchBatch(advance,reader)
                         end
                         story._roomUnread=utils.isUnread(story)
                     end
+                end
+                if result.limited then
+                    s.limited=true
+                    includeDownloads(self.owner,s)
                 end
                 local more=result.more_stories~=false and result.more_stories~=0
                 if #s.stories==before and page<=lastPage and more and #(result.stories or {})>0 then
@@ -754,6 +801,10 @@ function Browser:refreshData(manual)
                 utils.normalizeStoryLink(story)
                 story._roomUnread=utils.isUnread(story)
             end
+        end
+        if data.result.limited then
+            s.limited=true
+            includeDownloads(self.owner,s)
         end
         s.batchSize=#s.stories
         s.more=s.batchSize>0 and data.result.more_stories~=false and data.result.more_stories~=0

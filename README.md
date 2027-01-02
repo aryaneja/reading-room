@@ -85,6 +85,8 @@ Tap a **headline marked ↗** inside an article to open the destination supplied
 
 ### Troubleshooting NewsBlur refresh
 
+When NewsBlur supplies a limited preview of its combined feed, Reading Room displays the returned stories alongside unread articles already downloaded to this device. Selecting a publisher requests that subscription directly. Offline sync checks active publishers with unread items individually if the combined list is limited. This can take longer on large accounts.
+
 Reading Room keeps the current list visible while it fetches subscriptions and headlines. It retries a transient read failure once and can renew an expired session. A rate limit means you should wait before refreshing. An authentication error means you should check your NewsBlur account in RSS Reader.
 
 If refresh still fails, note the time, exit KOReader and connect the Kindle by USB. Look in `koreader/crash.log` for **Reading Room NewsBlur**. These lines record the operation, result category, HTTP status when available, elapsed seconds and attempt. Other log entries can contain personal information. Share only the relevant diagnostic lines and keep the complete log private.

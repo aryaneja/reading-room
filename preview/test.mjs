@@ -1373,3 +1373,61 @@ dispatch(nil,"back")
 assert(not scheduled)
 `, 'Clock redraw and cleanup')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5})
 console.log('Passed clock refresh area, page retention and timer cleanup')
+
+// A plan notice describes the combined list. Individual publishers have
+// separate endpoints and their unread downloads can still be used offline.
+fengari.load('local function start(...)\n'+source()+'\nend\n'+String.raw`
+local _,host=...
+local dispatch=start(nil,host,1000,1330,"news")
+local m=package.loaded
+local news=m["ui/uimanager"]:getTopmostVisibleWidget()
+local owner,client=news.owner,news.client
+local offline=require("readingroom_offline")
+local original=client.fetchStories
+local river="__newsblur_all_unread__"
+local calls={}
+local restricted=false
+client.read={}
+function client:buildTree()
+    local nodes={}
+    for i=1,4 do
+        nodes[i]={kind="feed",id=tostring(i),feed={nt=i==3 and 0 or 15,active=i~=4},title="Paper "..i}
+    end
+    nodes[5]=nodes[1]
+    return true,{children=nodes}
+end
+function client:authorizedRequest()
+    return true,{code=0,message="Premium plan notice",stories={{story_hash="1:1",story_title="Live",
+        story_content="<p>Text</p>",story_feed_id="1",timestamp=os.time()}}}
+end
+function client:fetchStories(id,opts)
+    calls[id]=(calls[id] or 0)+1
+    if id==river then
+        assert(opts.page==1)
+        local ok,data=self:authorizedRequest({url="/reader/river_stories",body="order=newest"})
+        if data.message then return false,"Premium required" end
+        return ok,data
+    end
+    if restricted and id=="2" then return false,"Premium required" end
+    return original(self,id,opts)
+end
+news:refresh()
+news:loadFeed(river,"unread")
+assert(news.state.limited and not news.state.more and news.state.stories[1].story_title=="Live")
+news:refresh()
+assert(news.state.id==river and news.state.limited)
+calls={}
+offline.auto(owner,true)
+local saved=offline.snapshot(owner,"newsblur")
+assert(#saved.stories==30 and saved.updated and #news.state.stories==30)
+assert(calls[river]==1 and calls["1"]==2 and calls["2"]==2 and not calls["3"] and not calls["4"])
+assert(not owner.offlineErrors.newsblur and news.state.stories[1].story_title=="Live")
+news:loadFeed("2","unread")
+assert(#news.state.stories==10 and news.state.more and not news.state.limited)
+news:refresh()
+assert(news.state.id=="2" and #news.state.stories==10)
+restricted=true
+offline.auto(owner,true)
+assert(#offline.snapshot(owner,"newsblur").stories==30 and owner.offlineErrors.newsblur)
+`, 'Limited combined feed and normal publisher sync')({measure:()=>30,text(){},rect(){},icon(){},page(){},notice:assert.fail,layout:()=>5})
+console.log('Passed limited combined feed, publisher refresh, pagination and offline retention')

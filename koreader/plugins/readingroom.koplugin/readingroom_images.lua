@@ -10,6 +10,7 @@ local Images={}
 function Images.fetchStories(client,id,options)
     local proxy=setmetatable({},{__index=client})
     local metadata={}
+    local limited=false
     function proxy:authorizedRequest(request)
         if options.publishers and request.url:find("/reader/river_stories",1,true) then
             for id in pairs(options.publishers) do
@@ -23,8 +24,14 @@ function Images.fetchStories(client,id,options)
         -- A signed-out or malformed response must not become an empty unread
         -- list. A completed empty scan would discard all downloaded stories.
         if ok and type(data)=="table" and data.authenticated==false then return false,"signed out" end
+        -- NewsBlur can include a plan notice alongside a valid River preview.
+        -- Give RSS Reader only the returned rows and stop River pagination.
+        if ok and type(data)=="table" and tostring(data.message):lower():find("premium") then
+            if id~="__newsblur_all_unread__" and id~="__newsblur_all_feeds__" then return false,"premium" end
+            limited=true
+            data={stories=type(data.stories)=="table" and data.stories or {}}
+        end
         if ok and (type(data)~="table" or type(data.stories)~="table") then
-            if type(data)=="table" and tostring(data.message):lower():find("premium") then return false,"premium" end
             return false,"parse"
         end
         if ok and type(data)=="table" and type(data.stories)=="table" then
@@ -38,7 +45,12 @@ function Images.fetchStories(client,id,options)
         return ok,data
     end
     local ok,result=proxy:fetchStories(id,options)
+    if not ok and (id=="__newsblur_all_unread__" or id=="__newsblur_all_feeds__")
+        and tostring(result):lower():find("premium") then
+        return true,{limited=true,stories={},more_stories=false}
+    end
     if ok then
+        if limited then result.limited,result.more_stories=true,false end
         for _,story in ipairs(result.stories or {}) do
             story._roomImages=metadata[story.story_hash]
             if story._roomImages then story.word_count=story._roomImages.words end

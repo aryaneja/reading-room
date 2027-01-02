@@ -172,12 +172,60 @@ function Offline.remove(owner,bookmark)
     end
 end
 
+-- A River preview is not an inventory. For an offline mirror use the normal
+-- unread list of each active subscription, one page at a time.
+local function subscriptions(client)
+    local ok,tree=client:buildTree(true)
+    if not ok then return false,tree end
+    local raw=client.subscriptions_cache
+    if raw and raw.authenticated==false then return false,"signed out" end
+    if raw and type(raw.feeds)~="table" then return false,"parse" end
+    local feeds,seen={},{}
+    local function visit(nodes)
+        for _,node in ipairs(nodes or {}) do
+            if node.kind=="folder" then visit(node.children)
+            elseif node.kind=="feed" and not node._virtual and node.id then
+                local id,meta=tostring(node.id),node.feed or {}
+                local count=(tonumber(meta.nt) or 0)+(tonumber(meta.ps) or 0)
+                if not seen[id] and id:match("^%d+$") and meta.active~=false and tonumber(meta.active)~=0
+                    and (count>0 or (meta.nt==nil and meta.ps==nil)) then
+                    feeds[#feeds+1]={id=id,title=node.title}
+                    seen[id]=true
+                end
+            end
+        end
+    end
+    visit(tree.children)
+    return true,{feeds=feeds,index=1,page=1}
+end
+
 local function list(client,news,cursor)
     if news then
-        local ok,data=require("readingroom_images").fetchStories(client,"__newsblur_all_unread__",{read_filter="unread",page=cursor})
+        local byFeed=type(cursor)=="table"
+        local feed=byFeed and cursor.feeds[cursor.index]
+        local ok,data=require("readingroom_images").fetchStories(client,feed and feed.id or "__newsblur_all_unread__",
+            {read_filter="unread",page=byFeed and cursor.page or cursor})
+        if data=="premium" and byFeed then
+            cursor.index,cursor.page=cursor.index+1,1
+            return true,{items={},unavailable=true,next=cursor.feeds[cursor.index] and cursor}
+        end
         if not ok or type(data)~="table" or type(data.stories)~="table" then return false,data end
+        if data.limited then
+            local success,scope=subscriptions(client)
+            if not success then return false,scope end
+            if not scope.feeds[1] and #data.stories>0 then return false,"parse" end
+            return true,{items={},next=scope.feeds[1] and scope}
+        end
         local more=data.more_stories
-        return true,{items=data.stories,next=#data.stories>0 and more~=false and tonumber(more)~=0 and cursor+1}
+        local again=#data.stories>0 and more~=false and tonumber(more)~=0
+        if not byFeed then return true,{items=data.stories,next=again and cursor+1} end
+        for _,story in ipairs(data.stories) do
+            story.story_feed_id=story.story_feed_id or feed.id
+            story.feed_title=story.feed_title or feed.title
+        end
+        if again then cursor.page=cursor.page+1
+        else cursor.index,cursor.page=cursor.index+1,1 end
+        return true,{items=data.stories,next=cursor.feeds[cursor.index] and cursor}
     end
     local v2=client:usesV2()
     -- v1 exposes only its first page. v2 offsets include deleted IDs.
@@ -275,7 +323,7 @@ local function start(owner,service,auto,force)
         if not news and owner.active and owner.active.measurePage then owner.active:measurePage() end
         if not auto then notice(reason or ticket.count.." saved for offline reading.") end
     end
-    local skipped=0
+    local skipped,unavailable=0,0
     local tree=news and client._roomState and client._roomState.roots
     if tree and client._roomState.downloads then tree=nil end
     local function checkpoint(complete)
@@ -289,6 +337,8 @@ local function start(owner,service,auto,force)
             for _,previous in ipairs(old.stories) do
                 if not seen[previous.id] then append(previous.id) end
             end
+        elseif news and type(ticket.cursor)=="table" then
+            table.sort(stories,function(a,b)return (tonumber(a.timestamp) or 0)>(tonumber(b.timestamp) or 0) end)
         end
         if not store.write(file,{updated=complete and started or nil,stories=stories,tree=tree or old.tree}) then
             stop("Can’t save downloads. Check free space.")
@@ -365,6 +415,7 @@ local function start(owner,service,auto,force)
     local page
     local function process(batch)
         local todo,photos={},{}
+        if batch.unavailable then unavailable=unavailable+1 end
         ticket.phase,ticket.details="Saving",nil
         local added=0
         for _,b in ipairs(batch.items) do
@@ -404,9 +455,14 @@ local function start(owner,service,auto,force)
             if index>#todo then
                 return pictures(photos,1,function()
                     if batch.next then return page(batch.next) end
-                    if skipped>0 and not checkpoint(false) then return end
+                    if (skipped>0 or unavailable>0) and not checkpoint(false) then return end
+                    if unavailable>0 then return stop("Some publishers were unavailable. Previous downloads kept.") end
                     if skipped>0 then return stop(skipped.." unavailable. Previous downloads kept.") end
-                    if checkpoint(true) then stop() end
+                    if checkpoint(true) then
+                        stop()
+                        local view=owner.active
+                        if news and view and view.onDownloadsReady then view:onDownloadsReady() end
+                    end
                 end)
             end
             local last=math.min(index+3,#todo)
@@ -445,7 +501,13 @@ local function start(owner,service,auto,force)
         end
         chunk()
     end
-    page=function(cursor) run(function()return list(api,news,cursor)end,process,true) end
+    page=function(cursor)
+        ticket.cursor=cursor
+        if type(cursor)=="table" then
+            ticket.details="publisher "..cursor.index.." of "..#cursor.feeds
+        end
+        run(function()return list(api,news,cursor)end,process,true)
+    end
     if not auto then notice("Saving unread "..names[service].." articles…") end
     page(news and 1 or 0)
 end
