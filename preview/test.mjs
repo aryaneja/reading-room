@@ -1392,7 +1392,7 @@ local warmed=0
 local cache=require("readingroom_cache")
 cache.forService=function(_,service)if service=="newsblur" then return {dir=".",sha=function()return "sample"end} end end
 cache.warm=function()
-    assert(calls["2"] and #news.state.stories==30)
+    assert(calls["2"] and #(news.state.incoming or news.state).stories==30)
     warmed=warmed+1
 end
 cache.trim=function()end
@@ -1418,7 +1418,8 @@ function client:fetchStories(id,opts)
         return ok,data
     end
     if checking and id=="2" and opts.page==1 then
-        assert(#news.state.stories>=10 and warmed==0)
+        dispatch(nil,"draw")
+        assert(#news.state.stories==1 and not news.state.incoming and warmed==0)
         assert(offline.status(owner):find("Feeds"))
     end
     if restricted and id=="1" then return false,restricted end
@@ -1434,7 +1435,15 @@ checking=true
 calls={}
 offline.auto(owner,true)
 local saved=offline.snapshot(owner,"newsblur")
-assert(#saved.stories==30 and saved.updated and #news.state.stories==30 and warmed==30)
+assert(#saved.stories==30 and saved.updated and #news.state.stories==1 and warmed==30)
+assert(news.state.incoming.new and #news.state.incoming.stories==30)
+dispatch(nil,"draw")
+dispatch(nil,"tap",730,111)
+assert(#news.state.stories==30 and not news.state.incoming)
+for i=2,30 do
+    local a,b=news.state.stories[i-1],news.state.stories[i]
+    assert(a.timestamp>b.timestamp or (a.timestamp==b.timestamp and a.story_hash<b.story_hash))
+end
 checking=false
 news:page(false,1)
 local anchor=news.state.stories[11]
@@ -1446,12 +1455,79 @@ local ui=m["ui/uimanager"]
 ui:show(overlay)
 local revision=news.state.revision
 offline.auto(owner,true)
-assert(news.state.revision==revision)
+assert(news.state.revision~=revision and news.state.stories[11]==anchor)
 ui:close(overlay)
-dispatch("draw")
+dispatch(nil,"draw")
 assert(news.state.revision==client._roomRevision and news.state.stories[11]==anchor)
 assert(calls[river]==3 and calls["1"]==6 and calls["2"]==6 and not calls["3"] and not calls["4"])
-assert(not owner.offlineErrors.newsblur and news.state.stories[1].story_title=="Live")
+assert(not owner.offlineErrors.newsblur and not news.state.incoming)
+-- An unchanged feed is reusable. A changed ID with the same count is not.
+local groups={["1"]={},["2"]={}}
+for _,item in ipairs(saved.stories) do table.insert(groups[item.feed],item.id) end
+local request=client.authorizedRequest
+client.BASE_URL="https://example.invalid"
+function client:authorizedRequest(opts)
+    if opts.url:find("unread_story_hashes") then
+        assert(opts.method=="GET")
+        return true,{unread_feed_story_hashes=groups}
+    end
+    return request(self,opts)
+end
+cache.warm=function()end
+calls={}
+offline.auto(owner,true)
+assert(calls[river]==1 and not calls["1"] and not calls["2"] and not news.state.incoming)
+groups["2"][1]="2:changed"
+calls={}
+offline.auto(owner,true)
+assert(not calls["1"] and calls["2"]==2)
+client.BASE_URL=nil
+-- A change on a later page stays pending through a reader overlay and refresh.
+local prev=client.fetchStories
+function client:fetchStories(id,opts)
+    local ok,data=prev(self,id,opts)
+    if ok and id=="1" and opts.page==1 then
+        data.stories[1]={story_hash="1:new",story_feed_id="1",story_title="New",
+            timestamp=os.time()+500,story_content="<p>News</p>"}
+    end
+    return ok,data
+end
+ui:show(overlay)
+offline.auto(owner,true)
+ui:close(overlay)
+dispatch(nil,"draw")
+assert(news.state.incoming.new and news.state.stories[11]==anchor and news.state.rightPage==2)
+local prior=news.state.stories
+assert(m.readingroom_store.body(news.state.file,prior[1].download))
+news:refresh()
+assert(news.state.stories==prior and news.state.rightPage==2 and news.state.incoming)
+dispatch(nil,"draw")
+dispatch(nil,"tap",730,111)
+assert(news.state.stories[1].story_hash=="1:new" and news.state.rightPage==1 and not news.state.incoming)
+client.fetchStories=prev
+-- Back online with an interrupted cache in publisher order. Keep the
+-- visible page and old text until the reader chooses the new edition.
+local index=offline.snapshot(owner,"newsblur")
+index.stories[1],index.stories[30]=index.stories[30],index.stories[1]
+index.updated=nil
+client._roomState=nil
+local net=m["ui/network/manager"]
+net.isConnected=function()return false end
+news=owner:openSection("newsblur",nil,news)
+assert(news.state.downloads and news.state.stories[1].story_hash=="1:new")
+news:page(false,1)
+prior=news.state.stories
+net.isConnected=function()return true end
+news:onNetworkConnected()
+assert(news.state.limited and news.state.stories==prior and news.state.rightPage==2)
+offline.auto(owner,true)
+assert(news.state.incoming.new and news.state.stories==prior and news.state.rightPage==2)
+news:onNetworkDisconnected()
+assert(news.state.downloads and news.state.stories==prior and news.state.rightPage==2)
+dispatch(nil,"draw")
+dispatch(nil,"tap",730,111)
+assert(news.state.rightPage==1 and not news.state.incoming and news.state.stories~=prior)
+news:onNetworkConnected()
 news:loadFeed("2","unread")
 assert(#news.state.stories==10 and news.state.more and not news.state.limited)
 news:refresh()

@@ -1,5 +1,5 @@
 return {
     fullname = "Reading Room",
     description = "Kindle article reader for NewsBlur and Instapaper.",
-    version = "1.24.0",
+    version = "1.25.0",
 }

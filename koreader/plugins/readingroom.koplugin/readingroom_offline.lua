@@ -66,6 +66,9 @@ local function update(owner,force)
         return
     end
     if not force and now-(owner.lastProgressPaint or 0)<3 then return end
+    local status=Offline.status(owner)
+    if not force and owner.lastProgressText==status then return end
+    owner.lastProgressText=status
     owner.lastProgressPaint=now
     UI:setDirty(view,"ui",require("ui/geometry"):new{x=0,y=0,w=math.ceil(view.dimen.w*.32),h=math.ceil(80*view.scale)})
 end
@@ -195,7 +198,7 @@ local function subscriptions(client)
                 local count=(tonumber(meta.nt) or 0)+(tonumber(meta.ps) or 0)
                 if not seen[id] and id:match("^%d+$") and meta.active~=false and tonumber(meta.active)~=0
                     and (count>0 or (meta.nt==nil and meta.ps==nil)) then
-                    feeds[#feeds+1]={id=id,title=node.title}
+                    feeds[#feeds+1]={id=id,title=node.title,count=count}
                     seen[id]=true
                 end
             end
@@ -205,7 +208,56 @@ local function subscriptions(client)
     return true,{feeds=feeds,index=1,page=1}
 end
 
-local function list(client,news,cursor)
+-- Compare actual IDs, never counts alone. Hidden stories can make the
+-- hash list larger than the visible list. Fetch those feeds normally.
+local function reusePublishers(client,scope,existing,file)
+    local ids={}
+    for _,feed in ipairs(scope.feeds) do ids[#ids+1]="feed_id="..feed.id end
+    if #ids==0 or not next(existing) then return {} end
+    local query=table.concat(ids,"&")
+    if #query>3500 then query="" end -- An unscoped request groups all feeds.
+    local ok,data=client:authorizedRequest{method="GET",follow_redirects=false,
+        url=client.BASE_URL.."/reader/unread_story_hashes?"..query}
+    if not ok then
+        local code=tonumber(tostring(data):match("HTTP (%d%d%d)"))
+        if code==401 or code==403 or code==429 then return nil,data end
+        return {}
+    end
+    if type(data)~="table" then return {} end
+    if data.authenticated==false then return nil,"signed out" end
+    local groups=data.unread_feed_story_hashes
+    if type(groups)~="table" then return {} end
+    local remaining,reused={},{}
+    for _,feed in ipairs(scope.feeds) do
+        local keys=groups[feed.id]
+        local full=G_reader_settings:readSetting("readingroom_full_text_"..feed.id)
+        local valid=type(keys)=="table" and #keys>0 and #keys==feed.count
+        local seen={}
+        if valid then
+            for _,key in ipairs(keys) do
+                local item=existing[key]
+                if seen[key] or not item or item.feed~=feed.id or not item.checked
+                    or (full and not item.full) or not store.exists(file,item) then
+                    valid=false
+                    break
+                end
+                seen[key]=true
+            end
+        end
+        if valid then
+            for _,key in ipairs(keys) do
+                reused[#reused+1]={story_hash=key,story_feed_id=feed.id,feed_title=feed.title,
+                    _roomImages=existing[key]._roomImages}
+            end
+        else
+            remaining[#remaining+1]=feed
+        end
+    end
+    scope.feeds=remaining
+    return reused
+end
+
+local function list(client,news,cursor,existing,file)
     if news then
         local byFeed=type(cursor)=="table"
         local feed=byFeed and cursor.feeds[cursor.index]
@@ -216,7 +268,13 @@ local function list(client,news,cursor)
             local success,scope=subscriptions(client)
             if not success then return false,scope end
             if not scope.feeds[1] and #data.stories>0 then return false,"parse" end
-            return true,{items={},next=scope.feeds[1] and scope}
+            local items={}
+            if client.BASE_URL and client.authorizedRequest then
+                local reused,err=reusePublishers(client,scope,existing,file)
+                if not reused then return false,err end
+                items=reused
+            end
+            return true,{items=items,next=scope.feeds[1] and scope}
         end
         local more=data.more_stories
         -- Hidden stories can leave a publisher page empty even though
@@ -313,6 +371,7 @@ local function start(owner,service,auto,force)
         and (not news or old.filtered) then return end
     local api=news and client or setmetatable({settings={saveSetting=function()end,flush=function()end}},{__index=client})
     local ticket={removed={},count=0,auto=auto,phase="Checking"}
+    if news then ticket.previous,ticket.file,ticket.client=old,file,client end
     jobs[service]=ticket
     update(owner,true)
     local existing,seen,ordered={},{},{}
@@ -324,16 +383,19 @@ local function start(owner,service,auto,force)
         jobs[service]=nil
         return false
     end
-    local function publish(force)
-        if not news then return end
+    local function publish()
+        if not news or not ticket.previous then return end
+        ticket.previous=nil
+        if not ticket.changed then return end
+        client._roomRevision=(client._roomRevision or 0)+1
         local view=owner.active
-        if view and view.client==client and view.onDownloadsReady then view:onDownloadsReady(force) end
+        if view and view.client==client and view.onDownloadsReady then view:onDownloadsReady() end
     end
     local function stop(reason)
         jobs[service]=nil
         owner.offlineErrors=owner.offlineErrors or {}
         owner.offlineErrors[service]=reason
-        publish(true)
+        publish()
         update(owner,true)
         if not news and owner.active and owner.active.measurePage then owner.active:measurePage() end
         if not auto then notice(reason or ticket.count.." saved for offline reading.") end
@@ -352,8 +414,12 @@ local function start(owner,service,auto,force)
             for _,previous in ipairs(old.stories) do
                 if not seen[previous.id] then append(previous.id) end
             end
-        elseif news and type(ticket.cursor)=="table" then
-            table.sort(stories,function(a,b)return (tonumber(a.timestamp) or 0)>(tonumber(b.timestamp) or 0) end)
+        elseif news then
+            table.sort(stories,function(a,b)
+                local x,y=tonumber(a.timestamp) or 0,tonumber(b.timestamp) or 0
+                if x==y then return a.id<b.id end
+                return x>y
+            end)
         end
         local snapshot={updated=complete and started or nil,stories=stories,tree=tree or old.tree}
         if news then snapshot.filtered=complete or old.filtered end
@@ -362,13 +428,21 @@ local function start(owner,service,auto,force)
             return false
         end
         record(owner,service,snapshot)
-        if news then
-            client._roomRevision=(client._roomRevision or 0)+1
-            publish(complete)
-        end
+        ticket.changed=true
         update(owner)
         if complete then
-            store.prune(file,stories)
+            -- A reader can keep browsing the previous list until they
+            -- accept the update. Its bodies expire on a later scan.
+            local keep=stories
+            local state=news and client._roomState
+            if state and state.file==file then
+                keep={}
+                for _,item in ipairs(stories) do keep[#keep+1]=item end
+                for _,story in ipairs(state.downloads or state.stories) do
+                    if story.download then keep[#keep+1]=story.download end
+                end
+            end
+            store.prune(file,keep)
             if news then
                 local keep={}
                 for _,item in ipairs(stories) do
@@ -492,6 +566,7 @@ local function start(owner,service,auto,force)
                     if batch.next then return page(batch.next) end
                     local complete=skipped==0 and unavailable==0
                     if not checkpoint(complete) then return end
+                    publish()
                     pictures(deferred,1,function()
                         if cache then job(function()Cache.trim(cache);return true end,function()end) end
                         if unavailable>0 then return stop("Some publishers were unavailable. Previous downloads kept.") end
@@ -542,7 +617,7 @@ local function start(owner,service,auto,force)
         if type(cursor)=="table" then
             ticket.details="publisher "..cursor.index.." of "..#cursor.feeds
         end
-        run(function()return list(api,news,cursor)end,process,true)
+        run(function()return list(api,news,cursor,existing,file)end,process,true)
     end
     if not auto then notice("Saving unread "..names[service].." articles…") end
     page(news and 1 or 0)

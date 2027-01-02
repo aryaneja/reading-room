@@ -85,7 +85,9 @@ Tap a **headline marked ↗** inside an article to open the destination supplied
 
 ### Troubleshooting NewsBlur refresh
 
-If NewsBlur returns only a preview of the combined feed, leave automatic downloads on or tap **Offline reading → Download NewsBlur unread**. Reading Room checks each active publisher with unread stories. The download indicator shows publisher progress. **All unread** fills in as text arrives, before images and linked pages finish. You can open a story while the scan runs.
+If NewsBlur returns only a preview of the combined feed, leave automatic downloads on or tap **Offline reading → Download NewsBlur unread**. Reading Room checks unread story IDs against saved articles and requests publisher pages where needed. The download indicator shows progress.
+
+**All unread** keeps the current headlines in place while the scan runs. When the text is ready, tap **↑ New stories** to see the updated list from page one. If only older entries disappeared or changed order, the button says **Update list**. An unchanged list needs no tap. Stories are sorted by publication time, newest first unless you selected **Oldest first**. Images and linked pages can continue downloading in the background.
 
 The initial unread count excludes inactive subscriptions. After a successful publisher scan, **All unread** shows the number of unread stories available in the list. This can differ from the total reported by NewsBlur. If a publisher is unavailable, Reading Room keeps earlier downloads and lets you retry. After upgrading, the first scan rechecks older downloads before adding them to the live list.
 
